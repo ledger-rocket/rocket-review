@@ -288,7 +288,7 @@ def build_agent_prompt(job: ReviewJob, environment: str) -> str:
     """
     if not environment.strip():
         raise ValueError("build_agent_prompt needs the backend's sandbox description")
-    instructions = get_prompt(job.mode, job.docs_content, job.json_output)
+    instructions = job.instructions or get_prompt(job.mode, job.docs_content, job.json_output)
 
     parts = [instructions.strip()]
 

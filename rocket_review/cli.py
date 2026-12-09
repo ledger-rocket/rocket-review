@@ -88,6 +88,41 @@ def read_files(paths: list[str]) -> str:
     return "\n\n".join(parts)
 
 
+def read_instructions(path: str | None) -> str | None:
+    """`--instructions-file`: the text that replaces the built-in rubric. Exits 1 when unusable."""
+    if path is None:
+        return None
+    text = _read_named("--instructions-file", path)
+    if not text.strip():
+        print(f"Error: --instructions-file {path} is empty.", file=sys.stderr)
+        sys.exit(1)
+    return text
+
+
+def read_schema(path: str | None) -> str | None:
+    """`--schema-file`: the bytes of a JSON object, kept as read. Exits 1 when unusable."""
+    if path is None:
+        return None
+    text = _read_named("--schema-file", path)
+    try:
+        schema = json.loads(text)
+    except json.JSONDecodeError as e:
+        print(f"Error: --schema-file {path} is not JSON: {e}", file=sys.stderr)
+        sys.exit(1)
+    if not isinstance(schema, dict):
+        print(f"Error: --schema-file {path} is not a JSON object.", file=sys.stderr)
+        sys.exit(1)
+    return text
+
+
+def _read_named(flag: str, path: str) -> str:
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"Error: could not read {flag} {path}: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
 @dataclass(frozen=True)
 class DocsSource:
     """A config file's `docs` value: where discovery looks, and whose word its paths are."""
@@ -876,6 +911,17 @@ def _run():
     )
     parser.add_argument("--prompt", help="Additional review instructions")
     parser.add_argument(
+        "--instructions-file", metavar="PATH",
+        help="Review instructions that replace rr's built-in rubric for every backend. "
+             "--prompt still appends after them.",
+    )
+    parser.add_argument(
+        "--schema-file", metavar="PATH",
+        help="A JSON output schema that replaces rr's own in --json mode. The answer then "
+             "states no verdict: rr derives it, needs_fixes for any critical or high "
+             "finding, else approve. Needs --json and --instructions-file.",
+    )
+    parser.add_argument(
         "--effort", default=None, metavar="LEVEL",
         help="Reasoning effort, passed through to the backend (values differ per backend: "
              "codex/api e.g. minimal|low|medium|high; claude low|medium|high|xhigh|max). "
@@ -985,6 +1031,17 @@ def _run():
             file=sys.stderr,
         )
         sys.exit(1)
+
+    if args.schema_file and not settings.json:
+        print("Error: --schema-file requires --json (the answer must be parsed to derive its "
+              "verdict)." + where_set(settings, "json"), file=sys.stderr)
+        sys.exit(1)
+    if args.schema_file and not args.instructions_file:
+        print("Error: --schema-file requires --instructions-file: rr's own rubric asks for "
+              "rr's own schema.", file=sys.stderr)
+        sys.exit(1)
+    instructions = read_instructions(args.instructions_file)
+    output_schema = read_schema(args.schema_file)
 
     if args.repo and not args.pr:
         print("Error: --repo only applies with --pr.", file=sys.stderr)
@@ -1114,6 +1171,7 @@ def _run():
         doc = fingerprint.describe(
             mode=mode, source=source, specs=specs, settings=settings, docs_content=docs,
             extra=args.prompt, foreign_repo=bool(args.repo), exec_commands=exec_commands,
+            instructions=instructions, output_schema=output_schema,
         )
         print(json.dumps(doc, indent=2))
         sys.exit(0)
@@ -1193,6 +1251,8 @@ def _run():
         codex_sandbox=settings.codex_sandbox,
         claude_setting_sources=settings.claude_setting_sources,
         exec_commands=exec_commands,
+        instructions=instructions,
+        output_schema=output_schema,
         foreign_repo=bool(args.repo),
         changed_paths=changed_paths,
     )
@@ -1233,7 +1293,9 @@ def _run():
         if error is not None:
             results.append(BackendResult(backend=name, model=model, error=error))
         elif settings.json:
-            results.append(parse_backend_output(raw, name, model))
+            results.append(parse_backend_output(
+                raw, name, model, derive_verdict=output_schema is not None,
+            ))
         else:
             results.append(BackendResult(backend=name, model=model, raw=raw))
 

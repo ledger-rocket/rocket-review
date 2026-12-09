@@ -61,8 +61,15 @@ def review(job: ReviewJob) -> str:
         if job.effort:
             cmd += ["-c", f"model_reasoning_effort={job.effort}"]
         if job.json_output:
-            with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as sf:
-                json.dump(REVIEW_SCHEMA, sf)
+            with tempfile.NamedTemporaryFile(
+                mode="w", suffix=".json", delete=False, encoding="utf-8",
+            ) as sf:
+                # A caller's --schema-file goes over as its bytes, the bytes the fingerprint
+                # hashes.
+                if job.output_schema:
+                    sf.write(job.output_schema)
+                else:
+                    json.dump(REVIEW_SCHEMA, sf)
                 schema_file = Path(sf.name)
             cmd += ["--output-schema", str(schema_file)]
         cmd.append(f"Read the file {prompt_file} for your full instructions, then follow them.")

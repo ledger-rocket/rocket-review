@@ -1,0 +1,283 @@
+"""`--instructions-file` and `--schema-file`: a caller's own review prompt and output schema.
+
+The caller is LedgerRocket's pre-push review, which sends rr the prompt and the schema the CI
+review builds, so a local verdict comes from the same instructions as the bot's. The CI schema
+asks for `summary`, `findings` and `notes` and no verdict; rr derives the verdict from the
+ranks, as the CI parser does.
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from rocket_review.backends import api, base, claude, codex, opencode
+from rocket_review.backends.base import ReviewJob
+from rocket_review.cli import main
+from rocket_review.models import parse_backend_output
+from rocket_review.prompts import get_prompt
+
+INSTRUCTIONS = "CI-PROMPT-4f2a: review this pull request.\nAnswer with one JSON object.\n"
+
+CI_SCHEMA = json.dumps({
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["summary", "findings", "notes"],
+    "properties": {
+        "summary": {"type": "string"},
+        "findings": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["severity", "title", "file", "line", "pr_hook", "body"],
+                "properties": {
+                    "severity": {"type": "string",
+                                 "enum": ["critical", "high", "medium", "low"]},
+                    "title": {"type": "string"},
+                    "file": {"type": "string"},
+                    "line": {"type": "integer"},
+                    "pr_hook": {"type": "string"},
+                    "body": {"type": "string"},
+                },
+            },
+        },
+        "notes": {"type": "string"},
+    },
+}, indent=2) + "\n"
+
+
+def job(**kw):
+    defaults = dict(mode="diff", content="diff --git a b", docs_content=None,
+                    extra=None, commit=None, pr=False, git_cmd=None,
+                    model=None, json_output=True)
+    defaults.update(kw)
+    return ReviewJob(**defaults)
+
+
+def ci_reply(*severities):
+    return json.dumps({
+        "summary": "the change",
+        "findings": [
+            {"severity": s, "title": f"t{i}", "file": "" if i else "a.sh", "line": 0 if i else 7,
+             "pr_hook": "", "body": f"body {i}"}
+            for i, s in enumerate(severities)
+        ],
+        "notes": "ran nothing",
+    })
+
+
+# --- prompt ---------------------------------------------------------------------------
+
+def _rubric_lines():
+    lines = set()
+    for json_output in (False, True):
+        for docs in (None, "standards"):
+            lines.update(
+                line.strip() for line in get_prompt("diff", docs, json_output).splitlines()
+                if len(line.strip()) > 20
+            )
+    return lines
+
+
+@pytest.mark.parametrize("backend", [codex, claude, opencode])
+def test_an_agentic_prompt_starts_with_the_file_bytes_and_holds_no_rubric_line(backend):
+    prompt = backend.prompt(job(instructions=INSTRUCTIONS, extra="EXTRA-9d1c"))
+    assert prompt.startswith(INSTRUCTIONS.strip())
+    leaked = [line for line in _rubric_lines() if line in prompt]
+    assert not leaked, f"rubric lines in the prompt: {leaked[:3]}"
+    # --prompt still appends after the file.
+    assert prompt.index("EXTRA-9d1c") > prompt.index("CI-PROMPT-4f2a")
+
+
+def test_the_api_system_prompt_is_the_file():
+    assert api.prompt(job(instructions=INSTRUCTIONS)) == INSTRUCTIONS
+
+
+# --- schema -----------------------------------------------------------------------------
+
+def test_codex_hands_codex_the_schema_file_bytes(monkeypatch):
+    captured = {}
+
+    def fake_run(cmd, *, stdin=None, timeout=900):
+        captured["schema"] = Path(cmd[cmd.index("--output-schema") + 1]).read_text()
+        Path(cmd[cmd.index("-o") + 1]).write_text(ci_reply())
+        return ""
+
+    monkeypatch.setattr(base, "run_command", fake_run)
+    codex.review(job(instructions=INSTRUCTIONS, output_schema=CI_SCHEMA))
+    assert captured["schema"] == CI_SCHEMA
+
+
+def test_api_requests_structured_output_against_the_schema_file(monkeypatch):
+    captured = {}
+
+    def fake_call(content, system_prompt, model, extra, effort=None, timeout=None,
+                  json_output=False, extract=True, schema=None):
+        captured["schema"] = schema
+        return ci_reply()
+
+    monkeypatch.setattr(api, "_call_openai", fake_call)
+    api.review(job(instructions=INSTRUCTIONS, output_schema=CI_SCHEMA))
+    assert captured["schema"] == json.loads(CI_SCHEMA)
+
+
+# --- parse ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("severities, verdict", [
+    ((), "approve"),
+    (("medium", "low"), "approve"),
+    (("low", "high"), "needs_fixes"),
+    (("critical",), "needs_fixes"),
+    # An unknown rank counts as critical, as the gate counts it.
+    (("severe",), "needs_fixes"),
+])
+def test_a_ci_reply_parses_with_the_derived_verdict(severities, verdict):
+    result = parse_backend_output(ci_reply(*severities), "codex", "m", derive_verdict=True)
+    assert not result.parse_error
+    assert result.verdict == verdict
+    assert result.summary == "the change"
+    assert [f.severity for f in result.findings] == list(severities)
+
+
+def test_a_ci_finding_maps_body_to_why_and_drops_the_unknown_location():
+    first, second = parse_backend_output(
+        ci_reply("high", "low"), "codex", "m", derive_verdict=True,
+    ).findings
+    assert (first.file, first.line, first.why) == ("a.sh", 7, "body 0")
+    assert (second.file, second.line, second.why) == (None, None, "body 1")
+
+
+def test_a_stated_verdict_is_ignored_when_the_verdict_is_derived():
+    reply = json.loads(ci_reply("low"))
+    reply["verdict"] = "blocker"
+    result = parse_backend_output(json.dumps(reply), "codex", "m", derive_verdict=True)
+    assert result.verdict == "approve"
+
+
+def test_a_reply_with_no_findings_list_is_still_a_parse_error():
+    result = parse_backend_output('{"summary": "s", "notes": "n"}', "codex", "m",
+                                  derive_verdict=True)
+    assert result.parse_error
+
+
+# --- command line -----------------------------------------------------------------------
+
+@pytest.fixture
+def files(tmp_path):
+    instructions = tmp_path / "prompt.txt"
+    instructions.write_text(INSTRUCTIONS)
+    schema = tmp_path / "schema.json"
+    schema.write_text(CI_SCHEMA)
+    return instructions, schema
+
+
+def _run(monkeypatch, capsys, argv):
+    monkeypatch.setattr("sys.argv", ["rr", *argv])
+    code = 0
+    try:
+        main()
+    except SystemExit as e:
+        code = e.code if e.code is not None else 0
+    return code, *capsys.readouterr()
+
+
+def _fake_backends(monkeypatch, reply, seen):
+    def review(j):
+        seen.append(j)
+        return reply
+
+    monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: None)
+    monkeypatch.setattr("rocket_review.cli.stdin_has_input", lambda: True)
+    for mod in (codex, claude):
+        monkeypatch.setattr(mod, "review", review)
+
+
+def _review_args(instructions, schema):
+    return ["--json", "--fail-on", "high", "--backend", "codex,claude",
+            "--instructions-file", str(instructions), "--schema-file", str(schema)]
+
+
+def test_a_review_with_both_files_gates_on_the_derived_verdict(monkeypatch, capsys, files):
+    seen = []
+    _fake_backends(monkeypatch, ci_reply("medium"), seen)
+    monkeypatch.setattr("sys.stdin", __import__("io").StringIO("diff --git a/x b/x\n"))
+    code, out, err = _run(monkeypatch, capsys, _review_args(*files))
+    assert code == 0, err
+    envelope = json.loads(out)
+    assert [v["verdict"] for v in envelope["summary"]["verdicts"]] == ["approve", "approve"]
+    assert {(j.instructions, j.output_schema) for j in seen} == {(INSTRUCTIONS, CI_SCHEMA)}
+
+    _fake_backends(monkeypatch, ci_reply("high"), [])
+    monkeypatch.setattr("sys.stdin", __import__("io").StringIO("diff --git a/x b/x\n"))
+    code, out, err = _run(monkeypatch, capsys, _review_args(*files))
+    assert code == 2, err
+    assert json.loads(out)["summary"]["verdicts"][0]["verdict"] == "needs_fixes"
+
+
+@pytest.mark.parametrize("drop, message", [
+    ("--json", "--schema-file requires --json"),
+    ("--instructions-file", "--schema-file requires --instructions-file"),
+])
+def test_the_schema_file_needs_json_and_an_instructions_file(monkeypatch, capsys, files, drop,
+                                                              message):
+    args = _review_args(*files)
+    i = args.index(drop)
+    del args[i:i + (1 if drop == "--json" else 2)]
+    if drop == "--json":
+        args.remove("--fail-on")
+        args.remove("high")
+    code, _, err = _run(monkeypatch, capsys, ["--fingerprint", "--mode", "diff", *args])
+    assert code == 1
+    assert message in err
+
+
+@pytest.mark.parametrize("instructions, schema, message", [
+    ("", CI_SCHEMA, "is empty"),
+    (INSTRUCTIONS, "{not json", "is not JSON"),
+    (INSTRUCTIONS, "[]", "is not a JSON object"),
+])
+def test_an_unusable_file_is_refused(monkeypatch, capsys, tmp_path, instructions, schema,
+                                     message):
+    (tmp_path / "p").write_text(instructions)
+    (tmp_path / "s").write_text(schema)
+    monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: None)
+    code, _, err = _run(monkeypatch, capsys, [
+        "--fingerprint", "--mode", "diff", *_review_args(tmp_path / "p", tmp_path / "s"),
+    ])
+    assert code == 1
+    assert message in err
+
+
+def test_a_missing_file_is_refused(monkeypatch, capsys, tmp_path, files):
+    monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: None)
+    code, _, err = _run(monkeypatch, capsys, [
+        "--fingerprint", "--mode", "diff", *_review_args(tmp_path / "absent", files[1]),
+    ])
+    assert code == 1
+    assert "absent" in err
+
+
+# --- fingerprint ------------------------------------------------------------------------
+
+def _fingerprint(monkeypatch, capsys, instructions, schema):
+    monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: None)
+    monkeypatch.setattr("rocket_review.fingerprint.cli_version", lambda binary: f"{binary} 1")
+    code, out, err = _run(monkeypatch, capsys, [
+        "--fingerprint", "--mode", "diff", "--effort", "high",
+        *_review_args(instructions, schema),
+    ])
+    assert code == 0, err
+    return json.loads(out)["fingerprint"]
+
+
+@pytest.mark.parametrize("which", ["instructions", "schema"])
+def test_one_changed_byte_in_either_file_moves_the_fingerprint(monkeypatch, capsys, files,
+                                                                which):
+    before = _fingerprint(monkeypatch, capsys, *files)
+    path = files[0] if which == "instructions" else files[1]
+    text = path.read_text()
+    # A whitespace byte in the schema reaches codex too: it gets the file's bytes.
+    path.write_text(text.replace("review", "reviev") if which == "instructions"
+                    else text.replace("  ", "   ", 1))
+    assert _fingerprint(monkeypatch, capsys, *files) != before

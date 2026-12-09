@@ -116,6 +116,13 @@ class ReviewJob:
     #: review read-only. The CLI leaves it empty for `--pr`, whose diff is not the tree the
     #: commands would run in.
     exec_commands: tuple[str, ...] = ()
+    #: The text of `--instructions-file`. It takes the place of the built-in rubric
+    #: (prompts.get_prompt) in every backend's prompt; None keeps the rubric.
+    instructions: str | None = None
+    #: The bytes of `--schema-file`, a JSON object. In JSON mode it takes the place of
+    #: models.REVIEW_SCHEMA as the output constraint codex and api hand the model, and the
+    #: verdict is derived from the findings' ranks (models.parse_backend_output).
+    output_schema: str | None = None
     #: True when the text under review comes from a repository other than this checkout
     #: (`--repo owner/name --pr N`). It decides whether local files may be attached at all:
     #: the trust question is "does the repository that wrote this text carry the file", and

@@ -75,10 +75,21 @@ def extract_json(text: str) -> dict | None:
     return None
 
 
-def parse_backend_output(text: str, backend: str, model: str | None) -> BackendResult:
+def parse_backend_output(
+    text: str, backend: str, model: str | None, *, derive_verdict: bool = False,
+) -> BackendResult:
+    """Read one backend's JSON answer.
+
+    `derive_verdict` reads an answer to a caller's --schema-file, which states no verdict:
+    any finding ranked critical or high, or with a rank this module does not know, gives
+    needs_fixes, anything else approve, as LedgerRocket's CI parser derives it. Its findings
+    carry `body` for `why`, and "" and 0 for an unknown file and line.
+    """
     obj = extract_json(text)
     if obj is None or not isinstance(obj.get("findings"), list):
         return BackendResult(backend=backend, model=model, raw=text, parse_error=True)
+    if derive_verdict:
+        return _parse_derived(obj, text, backend, model)
     verdict = str(obj.get("verdict", "")).lower()
     if verdict not in VERDICTS:
         # A review that never reached a verdict didn't actually conclude anything;
@@ -107,6 +118,29 @@ def parse_backend_output(text: str, backend: str, model: str | None) -> BackendR
     return BackendResult(
         backend=backend, model=model,
         verdict=verdict, summary=obj.get("summary"),
+        findings=findings, raw=text,
+    )
+
+
+def _parse_derived(obj: dict, text: str, backend: str, model: str | None) -> BackendResult:
+    findings = []
+    for f in obj["findings"]:
+        if not isinstance(f, dict) or "severity" not in f or "title" not in f:
+            return BackendResult(backend=backend, model=model, raw=text, parse_error=True)
+        line = f.get("line")
+        findings.append(Finding(
+            severity=str(f["severity"]).lower(),
+            title=str(f["title"]),
+            file=f.get("file") or None,
+            line=line if isinstance(line, int) and line > 0 else None,
+            why=f.get("body"),
+            backend=backend,
+            model=model,
+        ))
+    blocking = any(_severity_rank(f.severity) <= SEVERITIES.index("high") for f in findings)
+    return BackendResult(
+        backend=backend, model=model,
+        verdict="needs_fixes" if blocking else "approve", summary=obj.get("summary"),
         findings=findings, raw=text,
     )
 

@@ -361,11 +361,10 @@ the reviewed content plus this value and reuse it only when neither moved.
   timeout is left); whether `--repo` names another repository, which also turns
   attachments off; the standards docs as read (`docs_sha256`); the extra instructions
   (`extra_sha256`); and the prompt each backend assembles for every source shape, with the
-  output schema in JSON mode (`prompt_sha256`). The code hash is there because the version
-  string does not move in a source checkout or an editable install. Every prompt source is
-  a `.py` file today, so the prompt hash moves only with the code hash; it stays as a check
-  that holds if prompt text ever comes from elsewhere, and it tells a reader which part
-  moved.
+  output schema in JSON mode (`prompt_sha256`). With `--instructions-file` and
+  `--schema-file`, that prompt holds the file's text and the schema is the file's bytes, so
+  one changed byte in either moves the fingerprint. The code hash is there because the
+  version string does not move in a source checkout or an editable install.
 - **What is not:** `full`, which only decides how much of an answer is printed. Config
   files enter through the settings they resolve to, never as bytes or paths, so a comment
   edit or the same project at another path is the same fingerprint. Nor can rr see the
@@ -399,6 +398,26 @@ the reviewed content plus this value and reuse it only when neither moved.
 
 Override with `--mode`, add focus with `--prompt "check the locking"`. The mode also
 picks the reviewer — see [Default backends by mode](#default-backends-by-mode).
+
+### Your own instructions and schema (`--instructions-file`, `--schema-file`)
+
+```bash
+rr --diff --json --fail-on high --instructions-file ci-prompt.txt --schema-file schema.json
+```
+
+`--instructions-file` replaces the mode's built-in rubric, for every backend. `--prompt`
+still appends after it, and the agentic backends still get their sandbox statement and
+the source of the change after it.
+
+`--schema-file` replaces rr's output schema in `--json` mode. codex gets the file's bytes as
+`--output-schema`, and `api` sends it as the structured-output schema. It needs `--json`
+and `--instructions-file`, because rr's own rubric asks for rr's own schema. The answer
+names no verdict, and rr derives one: `needs_fixes` when a finding is ranked `critical` or
+`high` or carries a rank rr does not know, else `approve`, never `blocker`. A verdict the
+answer states anyway is ignored. A finding's `body` becomes `why`, and an empty `file` or a
+`line` of 0 is read as unknown. The answer still needs a `findings` array, or it fails the
+gate as unparsable. LedgerRocket's pre-push review uses both flags to review with the
+prompt and the schema its CI review builds.
 
 ## Project standards (`--docs`)
 
