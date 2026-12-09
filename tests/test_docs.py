@@ -323,6 +323,28 @@ def test_a_doc_symlinked_into_an_external_gitdir_is_still_metadata(tmp_path, mon
     assert "real standards" in collect_docs(["real.md"], None)
 
 
+@pytest.mark.parametrize("target", ["gitdir", "commondir"])
+def test_a_doc_symlinked_into_a_worktrees_git_directory_is_still_metadata(tmp_path, monkeypatch,
+                                                                         target):
+    # A linked worktree's .git is a file that names its git directory, and that directory's
+    # commondir names the one that holds config. Neither path carries a .git component.
+    common = tmp_path / "meta"
+    gitdir = common / "worktrees" / "wt"
+    gitdir.mkdir(parents=True)
+    (common / "config").write_text(f'[remote "o"]\n\turl = https://x:{SECRET}@h/r.git\n')
+    (gitdir / "commondir").write_text("../..\n")
+    (gitdir / "HEAD").write_text("ref: refs/heads/main\n")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".git").write_text(f"gitdir: {gitdir}\n")
+    (repo / "cfg.md").symlink_to((common / "config") if target == "commondir" else (gitdir / "HEAD"))
+    (repo / "real.md").write_text("real standards\n")
+    monkeypatch.chdir(repo)
+    with pytest.raises(SystemExit):
+        collect_docs(["cfg.md"], None)
+    assert "real standards" in collect_docs(["real.md"], None)
+
+
 def test_discovery_reads_a_symlinked_doc_from_where_it_really_is(tmp_path, monkeypatch):
     # The same rule the named route follows: a discovered doc that is a symlink has its
     # links judged from the file's own directory, not the symlink's.

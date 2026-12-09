@@ -226,11 +226,31 @@ def is_repository_metadata(resolved: Path, base: Path) -> bool:
     root = find_git_root(base)
     if root is None:
         return False
+    return any(resolved == d or resolved.is_relative_to(d) for d in _metadata_dirs(root))
+
+
+def _metadata_dirs(root: Path) -> list[Path]:
+    """The checkout's git directory and, for a linked worktree, its common directory.
+
+    A worktree's or a submodule's .git is a file that names the real directory
+    (`gitdir: <path>`), and that directory's `commondir` names the one that holds config.
+    Resolving the file itself would find neither.
+    """
+    dot_git = root / ".git"
     try:
-        gitdir = (root / ".git").resolve()
+        if not dot_git.is_file():
+            return [dot_git.resolve()]
+        pointer = dot_git.read_text(encoding="utf-8").strip()
+        if not pointer.startswith("gitdir:"):
+            return [dot_git.resolve()]
+        gitdir = (root / pointer.removeprefix("gitdir:").strip()).resolve()
+        dirs = [dot_git.resolve(), gitdir]
+        commondir = gitdir / "commondir"
+        if commondir.is_file():
+            dirs.append((gitdir / commondir.read_text(encoding="utf-8").strip()).resolve())
+        return dirs
     except (OSError, ValueError):
-        return False
-    return resolved == gitdir or resolved.is_relative_to(gitdir)
+        return []
 
 
 def resolve_doc_paths(
