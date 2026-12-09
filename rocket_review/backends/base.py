@@ -116,13 +116,6 @@ class ReviewJob:
     #: review read-only. The CLI leaves it empty for `--pr`, whose diff is not the tree the
     #: commands would run in.
     exec_commands: tuple[str, ...] = ()
-    #: The text of `--instructions-file`. It takes the place of the built-in rubric
-    #: (prompts.get_prompt) in every backend's prompt; None keeps the rubric.
-    instructions: str | None = None
-    #: The bytes of `--schema-file`, a JSON object. In JSON mode it takes the place of
-    #: models.REVIEW_SCHEMA as the output constraint codex and api hand the model, and the
-    #: verdict is derived from the findings' ranks (models.parse_backend_output).
-    output_schema: str | None = None
     #: True when the text under review comes from a repository other than this checkout
     #: (`--repo owner/name --pr N`). It decides whether local files may be attached at all:
     #: the trust question is "does the repository that wrote this text carry the file", and
@@ -164,6 +157,15 @@ class ReviewJob:
     #: come from dataclasses.replace, which copies the reference, so every backend in one
     #: run shares this list. Nothing may mutate it.
     changed_paths: list[str] = field(default_factory=list)
+    #: The text of `--instructions-file`. It takes the place of the built-in rubric
+    #: (prompts.get_prompt) in every backend's prompt; None keeps the rubric. Last, with
+    #: output_schema, so a caller that builds a job positionally keeps its fields in place.
+    instructions: str | None = None
+    #: The bytes of `--schema-file`, a JSON object. In JSON mode it takes the place of
+    #: models.REVIEW_SCHEMA as the output constraint codex and api hand the model, claude and
+    #: opencode read it in their prompt, and the verdict is derived from the findings' ranks
+    #: (models.parse_backend_output).
+    output_schema: str | None = None
 
 
 def format_duration(seconds: int) -> str:

@@ -45,7 +45,7 @@ def _environment(job: ReviewJob) -> str:
 
 def prompt(job: ReviewJob) -> str:
     """The instructions this backend sends, and the text `rr --fingerprint` hashes."""
-    return build_agent_prompt(job, _environment(job))
+    return build_agent_prompt(job, _environment(job), enforces_schema=True)
 
 
 def review(job: ReviewJob) -> str:

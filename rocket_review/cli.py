@@ -105,8 +105,8 @@ def read_schema(path: str | None) -> str | None:
         return None
     text = _read_named("--schema-file", path)
     try:
-        schema = json.loads(text)
-    except json.JSONDecodeError as e:
+        schema = json.loads(text, parse_constant=_refuse_constant)
+    except ValueError as e:
         print(f"Error: --schema-file {path} is not JSON: {e}", file=sys.stderr)
         sys.exit(1)
     if not isinstance(schema, dict):
@@ -115,9 +115,24 @@ def read_schema(path: str | None) -> str | None:
     return text
 
 
+def _refuse_constant(name: str) -> None:
+    # NaN and Infinity are Python's extension, not JSON, and codex's strict reader refuses them.
+    raise ValueError(f"{name} is not a JSON value")
+
+
 def _read_named(flag: str, path: str) -> str:
+    """The file's text with its line endings as written, so what rr sends and hashes is its bytes.
+
+    The same .git guard as a --docs path the user names: a symlink into repository metadata
+    would put a credentialed remote URL into the prompt.
+    """
+    resolved = resolve_doc_path(Path(path), user_named=True, base=Path.cwd())
+    if resolved is None:
+        print(f"Error: refusing {flag} {path!r} — {NAMED_DOC_RULE}.", file=sys.stderr)
+        sys.exit(1)
     try:
-        return Path(path).read_text(encoding="utf-8")
+        with resolved.open(encoding="utf-8", newline="") as f:
+            return f.read()
     except (OSError, UnicodeDecodeError) as e:
         print(f"Error: could not read {flag} {path}: {e}", file=sys.stderr)
         sys.exit(1)
@@ -918,8 +933,8 @@ def _run():
     parser.add_argument(
         "--schema-file", metavar="PATH",
         help="A JSON output schema that replaces rr's own in --json mode. The answer then "
-             "states no verdict: rr derives it, needs_fixes for any critical or high "
-             "finding, else approve. Needs --json and --instructions-file.",
+             "states no verdict: rr derives it, needs_fixes for any critical, high or "
+             "unknown-rank finding, else approve. Needs --json and --instructions-file.",
     )
     parser.add_argument(
         "--effort", default=None, metavar="LEVEL",

@@ -9,7 +9,7 @@ from typing import Any
 from rocket_review import repo
 from rocket_review.backends.base import BackendError, ReviewJob, format_duration, interrupted
 from rocket_review.models import REVIEW_SCHEMA
-from rocket_review.prompts import get_prompt
+from rocket_review.prompts import review_instructions
 
 NAME = "api"
 BINARY = None  # SDK, not a CLI
@@ -26,7 +26,7 @@ def prompt(job: ReviewJob) -> str:
     The extra instructions travel in the user message instead (_call_openai), and the
     fingerprint carries them on their own.
     """
-    return job.instructions or get_prompt(job.mode, job.docs_content, job.json_output)
+    return review_instructions(job)
 
 
 def review(job: ReviewJob) -> str:

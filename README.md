@@ -363,7 +363,8 @@ the reviewed content plus this value and reuse it only when neither moved.
   (`extra_sha256`); and the prompt each backend assembles for every source shape, with the
   output schema in JSON mode (`prompt_sha256`). With `--instructions-file` and
   `--schema-file`, that prompt holds the file's text and the schema is the file's bytes, so
-  one changed byte in either moves the fingerprint. The code hash is there because the
+  a changed byte in what a backend receives moves the fingerprint (the agentic backends drop
+  the leading and trailing whitespace of the instructions). The code hash is there because the
   version string does not move in a source checkout or an editable install.
 - **What is not:** `full`, which only decides how much of an answer is printed. Config
   files enter through the settings they resolve to, never as bytes or paths, so a comment
@@ -402,7 +403,7 @@ picks the reviewer — see [Default backends by mode](#default-backends-by-mode)
 ### Your own instructions and schema (`--instructions-file`, `--schema-file`)
 
 ```bash
-rr --diff --json --fail-on high --instructions-file ci-prompt.txt --schema-file schema.json
+rr --diff --json --fail-on high --backend codex --instructions-file ci-prompt.txt --schema-file schema.json
 ```
 
 `--instructions-file` replaces the mode's built-in rubric, for every backend. `--prompt`
@@ -410,14 +411,20 @@ still appends after it, and the agentic backends still get their sandbox stateme
 the source of the change after it.
 
 `--schema-file` replaces rr's output schema in `--json` mode. codex gets the file's bytes as
-`--output-schema`, and `api` sends it as the structured-output schema. It needs `--json`
+`--output-schema`, and `api` sends it as the structured-output schema. claude and opencode
+cannot enforce a schema, so their prompt carries it after the instructions. It needs `--json`
 and `--instructions-file`, because rr's own rubric asks for rr's own schema. The answer
 names no verdict, and rr derives one: `needs_fixes` when a finding is ranked `critical` or
 `high` or carries a rank rr does not know, else `approve`, never `blocker`. A verdict the
 answer states anyway is ignored. A finding's `body` becomes `why`, and an empty `file` or a
-`line` of 0 is read as unknown. The answer still needs a `findings` array, or it fails the
-gate as unparsable. LedgerRocket's pre-push review uses both flags to review with the
-prompt and the schema its CI review builds.
+`line` of 0 is read as unknown. The answer still needs a `findings` array whose `file`,
+`body` and `fix` are text and whose `line` is an integer, or it fails the gate as
+unparsable. rr reads only those fields; the rest of the answer is kept in the raw output.
+
+With `--instructions-file` and `--json` but no `--schema-file`, the answer is rr's own JSON
+shape, and rr adds its description of that shape after the instructions.
+
+Both files are read as written, line endings included, and must not resolve into `.git`.
 
 ## Project standards (`--docs`)
 

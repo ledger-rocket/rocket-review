@@ -82,8 +82,8 @@ def parse_backend_output(
 
     `derive_verdict` reads an answer to a caller's --schema-file, which states no verdict:
     any finding ranked critical or high, or with a rank this module does not know, gives
-    needs_fixes, anything else approve, as LedgerRocket's CI parser derives it. Its findings
-    carry `body` for `why`, and "" and 0 for an unknown file and line.
+    needs_fixes, anything else approve. Its findings carry `body` for `why` (or `why`
+    itself), and "" and 0 for an unknown file and line.
     """
     obj = extract_json(text)
     if obj is None or not isinstance(obj.get("findings"), list):
@@ -127,13 +127,20 @@ def _parse_derived(obj: dict, text: str, backend: str, model: str | None) -> Bac
     for f in obj["findings"]:
         if not isinstance(f, dict) or "severity" not in f or "title" not in f:
             return BackendResult(backend=backend, model=model, raw=text, parse_error=True)
-        line = f.get("line")
+        file, line, why, fix = f.get("file"), f.get("line"), f.get("body", f.get("why")), f.get("fix")
+        # A caller's schema can allow any type here, and the envelope promises text and an
+        # integer line, so an answer that breaks that is unparsable rather than passed on.
+        if any(v is not None and not isinstance(v, str) for v in (file, why, fix)) or (
+            line is not None and type(line) is not int
+        ):
+            return BackendResult(backend=backend, model=model, raw=text, parse_error=True)
         findings.append(Finding(
             severity=str(f["severity"]).lower(),
             title=str(f["title"]),
-            file=f.get("file") or None,
-            line=line if isinstance(line, int) and line > 0 else None,
-            why=f.get("body"),
+            file=file or None,
+            line=line if line else None,
+            why=why,
+            fix=fix,
             backend=backend,
             model=model,
         ))

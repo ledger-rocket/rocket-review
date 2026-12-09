@@ -157,7 +157,9 @@ def prompt_digest(
     Assembled through each backend's own `prompt`, the function its `review` sends, so what
     is hashed cannot drift from what is sent. The output schema rides along in JSON mode:
     codex and api hand it to the model as a constraint, which is as much instruction as the
-    prompt text is. A --schema-file schema is hashed as its bytes, which codex receives.
+    prompt text is. A --schema-file schema is hashed as its bytes, which codex receives,
+    behind a marker, because it also switches the verdict from stated to derived: a file
+    that holds rr's own schema must not share a fingerprint with no file at all.
     """
     h = hashlib.sha256()
     for name, model in specs:
@@ -175,8 +177,10 @@ def prompt_digest(
                 h.update(part.encode("utf-8"))
                 h.update(b"\0")
     if json_output:
-        schema = output_schema or json.dumps(REVIEW_SCHEMA, sort_keys=True)
-        h.update(schema.encode("utf-8"))
+        if output_schema is None:
+            h.update(json.dumps(REVIEW_SCHEMA, sort_keys=True).encode("utf-8"))
+        else:
+            h.update(b"schema-file\0" + output_schema.encode("utf-8"))
     return h.hexdigest()
 
 
