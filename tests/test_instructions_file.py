@@ -6,7 +6,6 @@ asks for `summary`, `findings` and `notes` and no verdict; rr derives the verdic
 ranks, as the CI parser does.
 """
 
-import dataclasses
 import io
 import json
 import os
@@ -132,9 +131,11 @@ def test_instructions_in_prose_mode_carry_no_format_section(backend):
 
 
 def test_a_positional_job_keeps_its_fields():
-    # Every field before the new ones, given by position as a caller before them would.
-    names = [f.name for f in dataclasses.fields(ReviewJob)]
-    earlier = names[:names.index("instructions")]
+    # ReviewJob's fields before the new ones, in their order, as a positional caller wrote
+    # them.
+    earlier = ["mode", "content", "docs_content", "extra", "commit", "pr", "git_cmd", "model",
+               "json_output", "effort", "timeout", "codex_sandbox", "claude_setting_sources",
+               "exec_commands", "foreign_repo", "changed_paths"]
     values = [object() for _ in earlier]
     built = ReviewJob(*values)
     assert [getattr(built, n) for n in earlier] == values
@@ -266,6 +267,13 @@ def test_a_null_body_falls_back_to_why():
     + ci_reply("high") + "\n```",
     # An array around the answer.
     "[" + ci_reply() + "]",
+    # A real answer with a high finding, then a fenced empty example.
+    ci_reply("high") + '\nThe empty shape:\n```json\n{"summary": "", "findings": [], "notes": ""}\n```',
+    # A repeated findings key, whose last value Python would keep.
+    '{"summary": "s", "notes": "n", "findings": [{"severity": "high", "title": "t", "file": "",'
+    ' "line": 0, "pr_hook": "", "body": "b"}], "findings": []}',
+    '{"summary": "s", "notes": NaN, "findings": []}',
+    json.dumps({"summary": None, "findings": [], "notes": "n"}),
     # Prose around an object that lacks what the schema requires.
     'I could not run git diff in this sandbox. {"findings": []}',
     json.dumps({"summary": {"text": "s"}, "findings": [], "notes": "n"}),

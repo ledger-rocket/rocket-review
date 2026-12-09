@@ -137,12 +137,14 @@ def _read_named(flag: str, path: str) -> str:
     if resolved is None:
         print(f"Error: refusing {flag} {path!r} — {NAMED_DOC_RULE}.", file=sys.stderr)
         sys.exit(1)
-    # A FIFO or a device would block the open before any backend timeout starts.
-    if not resolved.is_file():
-        print(f"Error: {flag} {path} is not a regular file.", file=sys.stderr)
-        sys.exit(1)
     try:
-        with resolved.open(encoding="utf-8", newline="") as f:
+        # Non-blocking, and checked on the open descriptor: a FIFO or a device would
+        # otherwise block before any backend timeout starts.
+        fd = os.open(resolved, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        with open(fd, encoding="utf-8", newline="") as f:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                print(f"Error: {flag} {path} is not a regular file.", file=sys.stderr)
+                sys.exit(1)
             return f.read()
     except (OSError, UnicodeDecodeError) as e:
         print(f"Error: could not read {flag} {path}: {e}", file=sys.stderr)

@@ -381,12 +381,14 @@ def test_api_json_mode_puts_the_json_format_in_the_system_prompt(monkeypatch):
                   json_output=False, extract=True, schema=None):
         captured["system_prompt"] = system_prompt
         captured["json_output"] = json_output
+        captured["schema"] = schema
         return "ok"
 
     monkeypatch.setattr(api, "_call_openai", fake_call)
     api.review(job(json_output=True))
     assert "JSON RESPONSE FORMAT" in captured["system_prompt"]
     assert captured["json_output"] is True
+    assert captured["schema"] is REVIEW_SCHEMA
 
 
 def test_api_json_mode_requests_structured_output_against_review_schema(monkeypatch):

@@ -122,28 +122,53 @@ def parse_backend_output(
     )
 
 
+class _NotJson(ValueError):
+    """A value Python's decoder takes and JSON does not: a repeated key, NaN or Infinity."""
+
+
+def _strict_pairs(pairs: list) -> dict:
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        # Python keeps the last of two `findings`, which could be an empty one.
+        raise _NotJson("a key repeats")
+    return dict(pairs)
+
+
+def _refuse_constant(name: str) -> None:
+    raise _NotJson(f"{name} is not JSON")
+
+
+_STRICT = json.JSONDecoder(object_pairs_hook=_strict_pairs, parse_constant=_refuse_constant)
+
+
 def _single_answer(text: str) -> dict | None:
     """The one JSON object an answer holds, or None when it holds none or several.
 
     No stated verdict backs a derived one, so an answer that holds an example object beside
-    the real one, or wraps its object in an array, must not be read as whichever came first.
+    the real one, fenced or not, must not be read as either. Every top-level object in the
+    text counts, and a value only Python's decoder accepts makes the whole answer unreadable.
     """
     try:
-        whole = json.loads(text)
+        whole = _STRICT.decode(text.strip())
+    except _NotJson:
+        return None
     except ValueError:
         pass
     else:
         return whole if isinstance(whole, dict) else None
     found: list[dict] = []
-    start, end = text.find("{"), text.rfind("}")
-    span = [text[start:end + 1]] if start != -1 and end > start else []
-    for candidate in [*re.findall(r"```(?:json)?\s*\n(.*?)```", text, re.DOTALL), *span]:
+    i = text.find("{")
+    while i != -1:
         try:
-            obj = json.loads(candidate)
+            obj, end = _STRICT.raw_decode(text, i)
+        except _NotJson:
+            return None
         except ValueError:
+            i = text.find("{", i + 1)
             continue
-        if isinstance(obj, dict) and obj not in found:
+        if obj not in found:
             found.append(obj)
+        i = text.find("{", end)
     return found[0] if len(found) == 1 else None
 
 
@@ -158,7 +183,7 @@ def _parse_derived(text: str, schema: dict, backend: str, model: str | None) -> 
         obj is None
         or not isinstance(obj.get("findings"), list)
         or any(k not in obj for k in schema.get("required", []))
-        or not isinstance(obj.get("summary"), (str, type(None)))
+        or ("summary" in obj and not isinstance(obj["summary"], str))
     ):
         return unparsable()
     findings = []
