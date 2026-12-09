@@ -230,10 +230,20 @@ def is_repository_metadata(resolved: Path, base: Path) -> bool:
     try:
         # By identity, not spelling: on a case-insensitive volume `meta/config` and
         # `Meta/config` are one file.
-        metadata = {_identity(d) for d in _metadata_dirs(root)}
-        if None in metadata:
+        dirs = _metadata_dirs(root)
+        if not all(d.is_dir() for d in dirs[1:]):
             raise ValueError("a git directory the checkout names is missing")
-        return any(_identity(p) in metadata for p in [resolved, *resolved.parents])
+        metadata = {_identity(d) for d in dirs}
+        own_tree = _identity(root)
+        for p in [resolved, *resolved.parents]:
+            identity = _identity(p)
+            if identity == own_tree:
+                # The checkout's own tree, reached before any git directory: a worktree can
+                # sit inside a bare clone, under the common directory.
+                return False
+            if identity in metadata:
+                return True
+        return False
     except (OSError, ValueError):
         # Metadata that cannot be located cannot be ruled out.
         return True

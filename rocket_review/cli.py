@@ -122,10 +122,22 @@ def read_schema(path: str | None) -> str | None:
         print(f"Error: --schema-file {path}: `required` is not a list of key names.",
               file=sys.stderr)
         sys.exit(1)
-    props = schema.get("properties")
-    findings = props.get("findings") if isinstance(props, dict) else None
-    items = findings.get("items") if isinstance(findings, dict) else None
-    item_props = items.get("properties") if isinstance(items, dict) else None
+    def local(node: object) -> object:
+        # A `#/...` reference within the file, as a generated schema writes `$defs`.
+        seen = 0
+        while isinstance(node, dict) and isinstance(node.get("$ref"), str) and seen < 32:
+            ref, node, seen = node["$ref"], schema, seen + 1
+            if not ref.startswith("#/"):
+                return None
+            for key in ref[2:].split("/"):
+                key = key.replace("~1", "/").replace("~0", "~")
+                node = node.get(key) if isinstance(node, dict) else None
+        return node
+
+    props = local(schema.get("properties"))
+    findings = local(props.get("findings")) if isinstance(props, dict) else None
+    items = local(findings.get("items")) if isinstance(findings, dict) else None
+    item_props = local(items.get("properties")) if isinstance(items, dict) else None
     if not isinstance(item_props, dict) or not {"severity", "title"} <= item_props.keys():
         print(f"Error: --schema-file {path}: rr reads `findings[].severity` and "
               "`findings[].title`, and the schema must define them.", file=sys.stderr)

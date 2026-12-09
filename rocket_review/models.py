@@ -146,7 +146,9 @@ def loads_strict(text: str) -> object:
     return _STRICT.decode(text)
 
 
-_FENCE = re.compile(r"```[^\n]*\n(.*?)```", re.DOTALL)
+# Fences on lines of their own: a JSON string holds no raw newline, so a fence quoted in a
+# finding's text cannot end the block.
+_FENCE = re.compile(r"^```[^\n]*\n(.*?)\n```[ \t]*$", re.DOTALL | re.MULTILINE)
 
 
 def _single_answer(text: str) -> dict | None:
@@ -154,14 +156,15 @@ def _single_answer(text: str) -> dict | None:
 
     No stated verdict backs a derived one, so nothing in the reply may stand for the answer
     but the answer: the whole reply is one JSON object, or it holds one fenced block that is
-    one, and no brace outside it. An example beside the answer, a second copy, an array
+    one, and no brace or fence outside it. An example beside the answer, a second copy, an array
     around it or a cut-off answer makes the reply unreadable.
     """
     try:
         obj = _STRICT.decode(text)
     except (ValueError, RecursionError):
         blocks = _FENCE.findall(text)
-        if len(blocks) != 1 or "{" in _FENCE.sub("", text):
+        outside = _FENCE.sub("", text)
+        if len(blocks) != 1 or any(mark in outside for mark in ("{", "}", "```")):
             return None
         try:
             obj = _STRICT.decode(blocks[0])
@@ -193,6 +196,9 @@ def _parse_derived(text: str, schema: dict, backend: str, model: str | None) -> 
         if why is None:
             why = f.get("why")
         file, line, fix = f.get("file"), f.get("line"), f.get("fix")
+        if type(line) is float and line.is_integer():
+            # JSON Schema's integer admits 7.0.
+            line = int(line)
         # A caller's schema can allow any type here, and the envelope promises text and an
         # integer line, so an answer that breaks that is unparsable rather than passed on.
         if any(v is not None and not isinstance(v, str) for v in (file, why, fix)) or (

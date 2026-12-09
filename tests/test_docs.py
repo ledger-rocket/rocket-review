@@ -347,7 +347,7 @@ def test_a_doc_symlinked_into_a_worktrees_git_directory_is_still_metadata(tmp_pa
     assert "real standards" in collect_docs(["real.md"], None)
 
 
-@pytest.mark.parametrize("pointer", ["not a pointer\n", "gitdir: missing\n"])
+@pytest.mark.parametrize("pointer", ["not a pointer\n", "gitdir: missing\n", "gitdir: real.md\n"])
 def test_a_checkout_whose_git_dir_cannot_be_located_refuses_its_docs(tmp_path, monkeypatch,
                                                                     pointer):
     repo = tmp_path / "repo"

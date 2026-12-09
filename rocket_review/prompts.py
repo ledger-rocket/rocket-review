@@ -312,12 +312,6 @@ def build_agent_prompt(job: ReviewJob, environment: str, *, enforces_schema: boo
         job = replace(job, instructions=job.instructions.strip())
     parts = [review_instructions(job).strip()]
 
-    if job.json_output and job.output_schema is not None and not enforces_schema:
-        parts.append(
-            "Answer with one JSON object, and nothing before or after it, that matches this "
-            f"JSON schema:\n{job.output_schema.strip()}"
-        )
-
     if job.extra:
         parts.append(f"Additional instructions: {job.extra}")
 
@@ -327,6 +321,14 @@ def build_agent_prompt(job: ReviewJob, environment: str, *, enforces_schema: boo
     )
     parts.append(environment.strip())
     parts.append(_REVIEW_EVIDENCE_RULE)
+
+    if job.json_output and job.output_schema is not None and not enforces_schema:
+        # After the evidence rule, so the last word on the answer's shape is this one.
+        parts.append(
+            "Answer with one JSON object, and nothing before or after it, that matches this "
+            "JSON schema. Put what you say about the checks you ran in the object's fields:\n"
+            f"{job.output_schema.strip()}"
+        )
 
     if job.docs_content:
         parts.append(

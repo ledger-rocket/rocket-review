@@ -21,7 +21,7 @@ from rocket_review.backends import api, base, claude, codex, opencode
 from rocket_review.backends.base import ReviewJob
 from rocket_review.cli import main
 from rocket_review.models import REVIEW_SCHEMA, parse_backend_output
-from rocket_review.prompts import JSON_OUTPUT_ADDENDUM, get_prompt
+from rocket_review.prompts import _REVIEW_EVIDENCE_RULE, JSON_OUTPUT_ADDENDUM, get_prompt
 
 INSTRUCTIONS = "CI-PROMPT-4f2a: review this pull request.\nAnswer with one JSON object.\n"
 
@@ -111,11 +111,15 @@ def test_codex_enforces_the_schema_so_its_prompt_does_not_carry_it():
 
 
 @pytest.mark.parametrize("backend", [claude, opencode])
-def test_a_backend_that_cannot_enforce_the_schema_reads_it_after_the_instructions(backend):
+def test_a_backend_that_cannot_enforce_the_schema_reads_it_last_before_the_change(backend):
+    # Last before the change, so the evidence rule's request for a statement of the checks
+    # run is not the last word on the answer's shape.
     prompt = backend.prompt(job(instructions=INSTRUCTIONS, output_schema=CI_SCHEMA,
                                 extra="EXTRA-9d1c"))
     assert CI_SCHEMA.strip() in prompt
-    assert prompt.index("CI-PROMPT-4f2a") < prompt.index('"pr_hook"') < prompt.index("EXTRA-9d1c")
+    assert (prompt.index("CI-PROMPT-4f2a") < prompt.index("EXTRA-9d1c")
+            < prompt.index(_REVIEW_EVIDENCE_RULE) < prompt.index('"pr_hook"')
+            < prompt.index("diff --git a b"))
 
 
 @pytest.mark.parametrize("backend", [codex, claude, opencode, api])
@@ -286,6 +290,10 @@ def test_a_null_body_falls_back_to_why():
     '```json\n{"summary": "", "findings": [], "notes": ""}\n```\n```json\n{',
     # A brace outside the one fence: rr does not judge which object is the answer.
     "The handler now returns {} on error.\n```json\n" + ci_reply("low") + "\n```",
+    '```json\n{"summary": "", "findings": [], "notes": ""}\n```\n}',
+    '```json\n{"summary": "", "findings": [], "notes": ""}\n```\n```json\n',
+    json.dumps({"summary": "s", "notes": "n", "findings": [
+        {"severity": "low", "title": "t", "file": "", "line": 7.5, "pr_hook": "", "body": "b"}]}),
     # Nesting past the decoder's depth limit raises RecursionError, not ValueError.
     '{"findings": ' + "[" * 100000 + "]" * 100000 + "}",
     # Prose around an object that lacks what the schema requires.
@@ -303,6 +311,22 @@ def test_an_answer_that_is_not_one_review_of_the_schema_is_a_parse_error(reply):
 def test_an_answer_with_an_integer_past_pythons_limit_is_a_parse_error():
     reply = '{"summary": "s", "notes": "n", "findings": [], "n": ' + "9" * 5000 + "}"
     assert parse_backend_output(reply, "claude", "m", derive_schema=DERIVE).parse_error
+
+
+def test_a_fence_quoted_in_a_finding_does_not_end_the_answers_block():
+    answer = json.loads(ci_reply("high"))
+    answer["findings"][0]["body"] = "Use this:\n```py\nx = 1\n```\n"
+    reply = "Review:\n```json\n" + json.dumps(answer) + "\n```\n"
+    result = parse_backend_output(reply, "claude", "m", derive_schema=DERIVE)
+    assert result.verdict == "needs_fixes"
+
+
+def test_an_integral_float_line_is_the_integer():
+    answer = json.loads(ci_reply("low"))
+    answer["findings"][0]["line"] = 7.0
+    (finding,) = parse_backend_output(json.dumps(answer), "claude", "m",
+                                      derive_schema=DERIVE).findings
+    assert finding.line == 7 and type(finding.line) is int
 
 
 def test_one_fenced_answer_with_prose_around_it_parses():
@@ -395,6 +419,8 @@ def test_the_schema_file_needs_json_and_an_instructions_file(monkeypatch, capsys
     (INSTRUCTIONS, '{"properties": {"findings": {"items": {"properties": {"title": {}}}}}}',
      "must define them"),
     (INSTRUCTIONS, "[" * 100000 + "]" * 100000, "is not JSON"),
+    (INSTRUCTIONS, '{"properties": {"findings": {"items": {"$ref": "#/$defs/missing"}}}}',
+     "must define them"),
 ])
 def test_an_unusable_file_is_refused(monkeypatch, capsys, tmp_path, instructions, schema,
                                      message):
@@ -417,19 +443,35 @@ def test_a_missing_file_is_refused(monkeypatch, capsys, tmp_path, files):
     assert "absent" in err
 
 
-@pytest.mark.parametrize("target", ["config", "elsewhere"])
+GIT_IDENTITY = ["-c", "user.email=t@example.invalid", "-c", "user.name=t",
+                "-c", "commit.gpgsign=false"]
+
+
+@pytest.mark.parametrize("layout", ["beside", "inside-bare"])
+@pytest.mark.parametrize("target", ["config", "own-tree"])
 def test_an_instructions_file_in_a_worktree_is_judged_against_its_git_dirs(
-        monkeypatch, capsys, tmp_path, files, target):
-    main_repo, wt = tmp_path / "main", tmp_path / "wt"
-    for cmd in (["git", "init", "-q", str(main_repo)],
-                ["git", "-C", str(main_repo), "commit", "-q", "--allow-empty", "-m", "i"],
-                ["git", "-C", str(main_repo), "worktree", "add", "-q", str(wt)]):
-        subprocess.run(cmd, check=True, env={**os.environ, "GIT_AUTHOR_NAME": "t",
-                       "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
-                       "GIT_COMMITTER_EMAIL": "t@t"})
-    instructions = files[0] if target == "elsewhere" else wt / "prompt.md"
+        monkeypatch, capsys, tmp_path, files, target, layout):
+    # "inside-bare" is `git clone --bare` with the worktree inside the clone, under the
+    # common directory, so the worktree's own files sit below a git directory.
+    main_repo = tmp_path / "main"
+    commands = [["git", "init", "-q", str(main_repo)],
+                ["git", "-C", str(main_repo), *GIT_IDENTITY, "commit", "-q", "--allow-empty",
+                 "-m", "i"]]
+    if layout == "beside":
+        common, wt = main_repo / ".git", tmp_path / "wt"
+        commands.append(["git", "-C", str(main_repo), "worktree", "add", "-q", str(wt)])
+    else:
+        common = tmp_path / "bare"
+        wt = common / "main"
+        commands += [["git", "clone", "-q", "--bare", str(main_repo), str(common)],
+                     ["git", "-C", str(common), "worktree", "add", "-q", str(wt)]]
+    for cmd in commands:
+        subprocess.run(cmd, check=True, capture_output=True)
+    instructions = wt / "prompt.md"
     if target == "config":
-        instructions.symlink_to(main_repo / ".git" / "config")
+        instructions.symlink_to(common / "config")
+    else:
+        instructions.write_text(INSTRUCTIONS)
     monkeypatch.chdir(wt)
     monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: None)
     code, _, err = _run(monkeypatch, capsys, [
@@ -439,19 +481,20 @@ def test_an_instructions_file_in_a_worktree_is_judged_against_its_git_dirs(
         (1, True) if target == "config" else (0, False)), err
 
 
-def test_an_instructions_file_that_resolves_into_git_is_refused(monkeypatch, capsys, tmp_path,
-                                                                 files):
+@pytest.mark.parametrize("flag", ["--instructions-file", "--schema-file"])
+def test_a_file_that_resolves_into_git_is_refused(monkeypatch, capsys, tmp_path, files, flag):
     (tmp_path / ".git").mkdir()
-    (tmp_path / ".git" / "config").write_text("url = https://token@example.com/r.git\n")
+    # Valid JSON, so the guard and not the schema check is what refuses it.
+    (tmp_path / ".git" / "config").write_text('{"url": "https://token@example.com/r.git"}\n')
     link = tmp_path / "prompt-link.txt"
     link.symlink_to(tmp_path / ".git" / "config")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: None)
-    code, out, err = _run(monkeypatch, capsys, [
-        "--fingerprint", "--mode", "diff", *_review_args(link, files[1]),
-    ])
+    args = _review_args(link, files[1]) if flag == "--instructions-file" else _review_args(
+        files[0], link)
+    code, out, err = _run(monkeypatch, capsys, ["--fingerprint", "--mode", "diff", *args])
     assert code == 1
-    assert "refusing --instructions-file" in err and ".git" in err
+    assert f"refusing {flag}" in err and ".git" in err
 
 
 def test_the_schema_file_reaches_codex_with_its_line_endings(monkeypatch, capsys, tmp_path):
@@ -513,6 +556,20 @@ def test_a_file_swapped_after_the_guard_judged_it_is_refused(monkeypatch, capsys
     ])
     assert code == 1
     assert "changed while rr read it" in err
+
+
+def test_a_schema_that_defines_findings_by_reference_is_accepted(monkeypatch, capsys, tmp_path,
+                                                                 files):
+    schema = json.loads(CI_SCHEMA)
+    schema["$defs"] = {"finding": schema["properties"]["findings"]["items"]}
+    schema["properties"]["findings"]["items"] = {"$ref": "#/$defs/finding"}
+    path = tmp_path / "ref.json"
+    path.write_text(json.dumps(schema))
+    monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: None)
+    code, _, err = _run(monkeypatch, capsys, [
+        "--fingerprint", "--mode", "diff", *_review_args(files[0], path),
+    ])
+    assert code == 0, err
 
 
 def test_a_schema_with_a_repeated_key_is_refused(monkeypatch, capsys, tmp_path, files):

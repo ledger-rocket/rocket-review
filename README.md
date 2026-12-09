@@ -412,7 +412,7 @@ the source of the change after it.
 
 `--schema-file` replaces rr's output schema in `--json` mode. codex gets the file's bytes as
 `--output-schema`, and `api` sends it as the structured-output schema. claude and opencode
-cannot enforce a schema, so their prompt carries it after the instructions. It needs `--json`
+cannot enforce a schema, so their prompt carries it last, before the change. It needs `--json`
 and `--instructions-file`, because rr's own rubric asks for rr's own schema. The answer
 names no verdict, and rr derives one: `needs_fixes` when a finding is ranked `critical` or
 `high` or carries a rank rr does not know, else `approve`, never `blocker`. A verdict the
@@ -420,12 +420,14 @@ answer states anyway is ignored. A finding's `body` becomes `why`, and an empty 
 `line` of 0 is read as unknown. The answer fails the gate as unparsable unless it is one
 JSON object that holds every key the schema's top-level `required` names, a text `summary`
 if any, and a `findings` array. The object is the whole answer, or the one fenced block in
-it with no brace outside that block, so an example or a second copy beside it fails too. Each finding needs a text `severity` (rr ranks
+it with no brace or fence outside that block, so an example or a second copy beside it fails
+too. Each finding needs a text `severity` (rr ranks
 `critical`, `high`, `medium` and `low`) and a text `title`, and its `file`, `body` and
 `fix` must be text and its `line` an integer. rr reads only those fields; the rest of the
 answer is kept in the raw output. rr refuses a schema at the start, before any backend
 runs, when its `required` is not a list of key names or it does not define
-`findings[].severity` and `findings[].title`. codex and `api` enforce the schema in OpenAI's strict
+`findings[].severity` and `findings[].title`, following `#/` references within the file.
+codex and `api` enforce the schema in OpenAI's strict
 mode, which needs `additionalProperties: false` and every property in `required` on each
 object.
 
