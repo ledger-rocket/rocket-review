@@ -75,7 +75,18 @@ def extract_json(text: str) -> dict | None:
     return None
 
 
-def parse_backend_output(text: str, backend: str, model: str | None) -> BackendResult:
+def parse_backend_output(
+    text: str, backend: str, model: str | None, *, derive_schema: dict | None = None,
+) -> BackendResult:
+    """Read one backend's JSON answer.
+
+    `derive_schema` is a caller's --schema-file, whose answer states no verdict: any finding
+    ranked critical or high, or with a rank this module does not know, gives needs_fixes,
+    anything else approve. Its findings carry `body` for `why` (or `why` itself), and "" and
+    0 for an unknown file and line.
+    """
+    if derive_schema is not None:
+        return _parse_derived(text, derive_schema, backend, model)
     obj = extract_json(text)
     if obj is None or not isinstance(obj.get("findings"), list):
         return BackendResult(backend=backend, model=model, raw=text, parse_error=True)
@@ -107,6 +118,110 @@ def parse_backend_output(text: str, backend: str, model: str | None) -> BackendR
     return BackendResult(
         backend=backend, model=model,
         verdict=verdict, summary=obj.get("summary"),
+        findings=findings, raw=text,
+    )
+
+
+class _NotJson(ValueError):
+    """A value Python's decoder takes and JSON does not: a repeated key, NaN or Infinity."""
+
+
+def _strict_pairs(pairs: list) -> dict:
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        # Python keeps the last of two `findings`, which could be an empty one.
+        raise _NotJson("a key repeats")
+    return dict(pairs)
+
+
+def _refuse_constant(name: str) -> None:
+    raise _NotJson(f"{name} is not JSON")
+
+
+_STRICT = json.JSONDecoder(object_pairs_hook=_strict_pairs, parse_constant=_refuse_constant)
+
+
+def loads_strict(text: str) -> object:
+    """JSON as JSON defines it: a repeated key, NaN or Infinity raises ValueError."""
+    return _STRICT.decode(text)
+
+
+# Fences on lines of their own: a JSON string holds no raw newline, so a fence quoted in a
+# finding's text cannot end the block.
+# Markdown's own fence: up to three spaces of indent, three or more backticks, closed by as
+# many on a line of their own.
+_FENCE = re.compile(r"^ {0,3}(`{3,})[^\n]*\r?\n(.*?)\r?\n {0,3}\1[ \t]*\r?$",
+                    re.DOTALL | re.MULTILINE)
+
+
+def _single_answer(text: str) -> dict | None:
+    """The one answer object a reply holds, or None when it holds none or several.
+
+    No stated verdict backs a derived one, so nothing in the reply may stand for the answer
+    but the answer: the whole reply is one JSON object, or it holds one fenced block that is
+    one, and no brace or fence outside it. An example beside the answer, a second copy, an array
+    around it or a cut-off answer makes the reply unreadable.
+    """
+    try:
+        obj = _STRICT.decode(text)
+    except (ValueError, RecursionError):
+        blocks = [body for _, body in _FENCE.findall(text)]
+        outside = _FENCE.sub("", text)
+        if len(blocks) != 1 or any(mark in outside for mark in ("{", "}", "```")):
+            return None
+        try:
+            obj = _STRICT.decode(blocks[0])
+        except (ValueError, RecursionError):
+            return None
+    return obj if isinstance(obj, dict) else None
+
+
+def _parse_derived(text: str, schema: dict, backend: str, model: str | None) -> BackendResult:
+    def unparsable() -> BackendResult:
+        return BackendResult(backend=backend, model=model, raw=text, parse_error=True)
+
+    obj = _single_answer(text)
+    # claude and opencode enforce no schema, so an answer missing what the caller's schema
+    # requires, or with a summary that is not text, is no review.
+    if (
+        obj is None
+        or not isinstance(obj.get("findings"), list)
+        or any(k not in obj for k in schema.get("required", []))
+        or ("summary" in obj and not isinstance(obj["summary"], str))
+    ):
+        return unparsable()
+    findings = []
+    for f in obj["findings"]:
+        if not isinstance(f, dict) or not isinstance(f.get("severity"), str) \
+                or not isinstance(f.get("title"), str):
+            return unparsable()
+        why = f.get("body")
+        if why is None:
+            why = f.get("why")
+        file, line, fix = f.get("file"), f.get("line"), f.get("fix")
+        if type(line) is float and line.is_integer():
+            # JSON Schema's integer admits 7.0.
+            line = int(line)
+        # A caller's schema can allow any type here, and the envelope promises text and an
+        # integer line, so an answer that breaks that is unparsable rather than passed on.
+        if any(v is not None and not isinstance(v, str) for v in (file, why, fix)) or (
+            line is not None and type(line) is not int
+        ):
+            return unparsable()
+        findings.append(Finding(
+            severity=f["severity"].lower(),
+            title=f["title"],
+            file=file or None,
+            line=line if line is not None and line > 0 else None,
+            why=why,
+            fix=fix,
+            backend=backend,
+            model=model,
+        ))
+    blocking = any(_severity_rank(f.severity) <= SEVERITIES.index("high") for f in findings)
+    return BackendResult(
+        backend=backend, model=model,
+        verdict="needs_fixes" if blocking else "approve", summary=obj.get("summary"),
         findings=findings, raw=text,
     )
 

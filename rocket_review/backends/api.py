@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import sys
@@ -8,7 +9,7 @@ from typing import Any
 from rocket_review import repo
 from rocket_review.backends.base import BackendError, ReviewJob, format_duration, interrupted
 from rocket_review.models import REVIEW_SCHEMA
-from rocket_review.prompts import get_prompt
+from rocket_review.prompts import review_instructions
 
 NAME = "api"
 BINARY = None  # SDK, not a CLI
@@ -25,7 +26,7 @@ def prompt(job: ReviewJob) -> str:
     The extra instructions travel in the user message instead (_call_openai), and the
     fingerprint carries them on their own.
     """
-    return get_prompt(job.mode, job.docs_content, job.json_output)
+    return review_instructions(job)
 
 
 def review(job: ReviewJob) -> str:
@@ -47,6 +48,7 @@ def review(job: ReviewJob) -> str:
     return _call_openai(
         content, system_prompt, job.model or DEFAULT_MODEL, job.extra, job.effort,
         job.timeout, job.json_output, extract=not job.foreign_repo,
+        schema=json.loads(job.output_schema) if job.output_schema else REVIEW_SCHEMA,
     )
 
 
@@ -237,6 +239,7 @@ def _call_openai(
     timeout: int | None = None,
     json_output: bool = False,
     extract: bool = True,
+    schema: dict[str, Any] = REVIEW_SCHEMA,
 ) -> str:
     # Same gate the subprocess backends check before Popen: once an interrupt is under way
     # this worker must not open a billed call the teardown has no way to stop. Checked at
@@ -307,15 +310,15 @@ def _call_openai(
     if effort:
         kwargs["reasoning"] = {"effort": effort}
     if json_output:
-        # The schema is enforced by the API rather than merely described in the prompt, and
-        # it is REVIEW_SCHEMA itself — the same object the envelope parser expects, so the
-        # two can never describe different shapes.
+        # The schema is enforced by the API rather than merely described in the prompt. It is
+        # REVIEW_SCHEMA itself, the same object the envelope parser expects, unless the caller
+        # brought its own with --schema-file, whose verdict the parser derives instead.
         kwargs["text"] = {
             "format": {
                 "type": "json_schema",
                 "name": "review",
                 "strict": True,
-                "schema": REVIEW_SCHEMA,
+                "schema": schema,
             }
         }
     if timeout is not None:

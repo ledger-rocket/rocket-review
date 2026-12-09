@@ -7,6 +7,7 @@ all, so it can be imported from anywhere, and `cli` and `config` take the rule f
 rather than carrying a second copy: one rule, one implementation.
 """
 
+import os
 import subprocess
 import sys
 from collections.abc import Iterable, Sequence
@@ -227,10 +228,66 @@ def is_repository_metadata(resolved: Path, base: Path) -> bool:
     if root is None:
         return False
     try:
-        gitdir = (root / ".git").resolve()
-    except (OSError, ValueError):
+        # By identity, not spelling: on a case-insensitive volume `meta/config` and
+        # `Meta/config` are one file.
+        dirs = _metadata_dirs(root)
+        if not all(d.is_dir() for d in dirs[1:]):
+            raise ValueError("a git directory the checkout names is missing")
+        metadata = {_identity(d) for d in dirs}
+        own_tree = _identity(root)
+        for p in [resolved, *resolved.parents]:
+            identity = _identity(p)
+            if identity == own_tree:
+                # The checkout's own tree, reached before any git directory: a worktree can
+                # sit inside a bare clone, under the common directory.
+                return False
+            if identity in metadata:
+                return True
         return False
-    return resolved == gitdir or resolved.is_relative_to(gitdir)
+    except (OSError, ValueError) as e:
+        # Metadata that cannot be located cannot be ruled out. The refusal names .git, so
+        # this says what is wrong with it.
+        print(f"rr: cannot locate the git directories of {root}: {e}", file=sys.stderr)
+        return True
+
+
+def _identity(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    return st.st_dev, st.st_ino
+
+
+def _metadata_dirs(root: Path) -> list[Path]:
+    """The checkout's .git, the directory a .git file names, and each one's common directory.
+
+    A linked worktree's or a submodule's .git is a file that names the real directory
+    (`gitdir: <path>`), and that directory's `commondir` names the one that holds config.
+    The paths are read as git reads them: only the line ending is dropped.
+    """
+    dot_git = root / ".git"
+    dirs = [dot_git]
+    if dot_git.is_file():
+        pointer = _git_path_record(dot_git)
+        if not pointer.startswith("gitdir: "):
+            raise ValueError(f"{dot_git} is not a gitdir pointer")
+        dirs.append(root / _nonempty(pointer.removeprefix("gitdir: "), dot_git))
+    for d in list(dirs):
+        if (d / "commondir").is_file():
+            dirs.append(d / _nonempty(_git_path_record(d / "commondir"), d / "commondir"))
+    return dirs
+
+
+def _nonempty(record: str, file: Path) -> str:
+    # An empty record would join to the directory it sits in and protect nothing new.
+    if not record:
+        raise ValueError(f"{file} names no path")
+    return record
+
+
+def _git_path_record(file: Path) -> str:
+    return os.fsdecode(file.read_bytes().rstrip(b"\r\n"))
 
 
 def resolve_doc_paths(

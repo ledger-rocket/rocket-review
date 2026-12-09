@@ -472,8 +472,8 @@ def test_moves_with_the_git_command_a_diff_job_is_told_to_run(monkeypatch, capsy
     before = fp(monkeypatch, capsys)["fingerprint"]
     original = prompts.build_agent_prompt
 
-    def reworded(job, environment):
-        text = original(job, environment)
+    def reworded(job, environment, **kw):
+        text = original(job, environment, **kw)
         return text.replace("to see the changes, then review them", "and review it")
 
     for mod in (codex, claude, opencode):

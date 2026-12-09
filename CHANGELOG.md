@@ -1,6 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
+
+- New `--instructions-file PATH` and `--schema-file PATH`. The first replaces the built-in
+  rubric for every backend, and `--prompt` still appends after it. The second replaces
+  rr's output schema in `--json` mode: codex gets the file's bytes as `--output-schema`,
+  `api` sends it as its structured-output schema, and claude and opencode read it in their
+  prompt. With `--schema-file`, rr derives the verdict from the ranks and ignores any stated
+  one: `needs_fixes` for a `critical` or `high` finding, or a rank rr does not know, else
+  `approve`. A finding's `body` becomes `why`. `--schema-file` needs `--json` and
+  `--instructions-file`. `rr --fingerprint` hashes what each backend receives from both
+  files, so a changed byte in what rr sends moves the fingerprint. The agentic backends drop
+  the leading and trailing whitespace of the instructions.
+
+- The repository-metadata guard on `--docs`, `--llms`, discovered docs and the two new files
+  reads a `.git` file's `gitdir:` pointer and each git directory's `commondir`, and compares
+  by file identity. A symlink into a linked worktree's git directory or its common
+  directory, which holds `config`, is refused. A checkout whose metadata rr cannot locate
+  refuses the path. The walk stops at the checkout's own tree, so a worktree inside a bare
+  clone still reads its own files.
 
 - rr stops its backends on SIGTERM, as it does on Ctrl-C. The backends run in sessions of
   their own, so before this a `kill`, `timeout` or process supervisor ended rr and left

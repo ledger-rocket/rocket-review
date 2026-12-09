@@ -361,11 +361,11 @@ the reviewed content plus this value and reuse it only when neither moved.
   timeout is left); whether `--repo` names another repository, which also turns
   attachments off; the standards docs as read (`docs_sha256`); the extra instructions
   (`extra_sha256`); and the prompt each backend assembles for every source shape, with the
-  output schema in JSON mode (`prompt_sha256`). The code hash is there because the version
-  string does not move in a source checkout or an editable install. Every prompt source is
-  a `.py` file today, so the prompt hash moves only with the code hash; it stays as a check
-  that holds if prompt text ever comes from elsewhere, and it tells a reader which part
-  moved.
+  output schema in JSON mode (`prompt_sha256`). With `--instructions-file` and
+  `--schema-file`, that prompt holds the file's text and the schema is the file's bytes, so
+  a changed byte in what a backend receives moves the fingerprint (the agentic backends drop
+  the leading and trailing whitespace of the instructions). The code hash is there because the
+  version string does not move in a source checkout or an editable install.
 - **What is not:** `full`, which only decides how much of an answer is printed. Config
   files enter through the settings they resolve to, never as bytes or paths, so a comment
   edit or the same project at another path is the same fingerprint. Nor can rr see the
@@ -399,6 +399,45 @@ the reviewed content plus this value and reuse it only when neither moved.
 
 Override with `--mode`, add focus with `--prompt "check the locking"`. The mode also
 picks the reviewer — see [Default backends by mode](#default-backends-by-mode).
+
+### Your own instructions and schema (`--instructions-file`, `--schema-file`)
+
+```bash
+rr --diff --json --fail-on high --backend codex --instructions-file ci-prompt.txt --schema-file schema.json
+```
+
+`--instructions-file` replaces the mode's built-in rubric, for every backend. `--prompt`
+still appends after it, and the agentic backends still get their sandbox statement and
+the source of the change after it.
+
+`--schema-file` replaces rr's output schema in `--json` mode. codex gets the file's bytes as
+`--output-schema`, and `api` sends it as the structured-output schema. claude and opencode
+cannot enforce a schema, so their prompt carries it last, before the change. It needs `--json`
+and `--instructions-file`, because rr's own rubric asks for rr's own schema. The answer
+names no verdict, and rr derives one: `needs_fixes` when a finding is ranked `critical` or
+`high` or carries a rank rr does not know, else `approve`, never `blocker`. A verdict the
+answer states anyway is ignored. A finding's `body` becomes `why`, and an empty `file` or a
+`line` of 0 is read as unknown. The answer fails the gate as unparsable unless it is one
+JSON object that holds every key the schema's top-level `required` names, a text `summary`
+if any, and a `findings` array. The object is the whole answer, or the one fenced block in
+it with no brace or fence outside that block, so an example or a second copy beside it fails
+too. Each finding needs a text `severity` (rr ranks
+`critical`, `high`, `medium` and `low`) and a text `title`, and its `file`, `body` and
+`fix` must be text and its `line` an integer. rr reads only those fields; the rest of the
+answer is kept in the raw output. rr refuses a schema at the start, before any backend
+runs, when its `required` is not a list of key names or it does not define
+`findings[].severity` and `findings[].title`, following `#/` references within the file.
+codex and `api` enforce the schema in OpenAI's strict
+mode, which needs `additionalProperties: false` and every property in `required` on each
+object.
+
+The instructions file replaces the rubric's request to check `--docs` standards too: rr
+still attaches the docs, and the file must ask for them itself.
+
+With `--instructions-file` and `--json` but no `--schema-file`, the answer is rr's own JSON
+shape, and rr adds its description of that shape after the instructions.
+
+Both files are read as written, line endings included, and must not resolve into `.git`.
 
 ## Project standards (`--docs`)
 

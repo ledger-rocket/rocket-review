@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -280,17 +281,36 @@ _REVIEW_EVIDENCE_RULE = (
 )
 
 
-def build_agent_prompt(job: ReviewJob, environment: str) -> str:
+def review_instructions(job: ReviewJob) -> str:
+    """The rubric a backend's prompt opens with: the --instructions-file text, else rr's own.
+
+    An instructions file answered in rr's own JSON shape (--json, no --schema-file) still
+    needs that shape described, because the claude and opencode backends enforce no schema.
+    """
+    if job.instructions is None:
+        return get_prompt(job.mode, job.docs_content, job.json_output)
+    if job.json_output and job.output_schema is None:
+        return job.instructions + "\n" + JSON_OUTPUT_ADDENDUM
+    return job.instructions
+
+
+def build_agent_prompt(job: ReviewJob, environment: str, *, enforces_schema: bool = False) -> str:
     """Assemble the instruction prompt for an agentic (repo-navigating) backend.
 
     `environment` is the backend's own statement of what its sandbox lets the reviewer do.
     Each backend owns it because each sandbox differs; the prompt carries it verbatim.
+    `enforces_schema` is true for a backend that hands the model --schema-file itself
+    (codex), so its prompt is the caller's text alone; any other backend gets the schema in
+    the prompt.
     """
     if not environment.strip():
         raise ValueError("build_agent_prompt needs the backend's sandbox description")
-    instructions = get_prompt(job.mode, job.docs_content, job.json_output)
 
-    parts = [instructions.strip()]
+    if job.instructions is not None:
+        # The agentic backends drop the file's outer whitespace, before rr's format section
+        # as well as at the end of the prompt.
+        job = replace(job, instructions=job.instructions.strip())
+    parts = [review_instructions(job).strip()]
 
     if job.extra:
         parts.append(f"Additional instructions: {job.extra}")
@@ -305,6 +325,14 @@ def build_agent_prompt(job: ReviewJob, environment: str) -> str:
     if job.docs_content:
         parts.append(
             f"=== PROJECT STANDARDS ===\n{job.docs_content}\n=== END PROJECT STANDARDS ==="
+        )
+
+    if job.json_output and job.output_schema is not None and not enforces_schema:
+        # After the evidence rule, so the last word on the answer's shape is this one.
+        parts.append(
+            "Answer with one JSON object, and nothing before or after it, that matches this "
+            "JSON schema. Put what you say about the checks you ran in the object's fields:\n"
+            f"{job.output_schema.strip()}"
         )
 
     if job.pr and job.content:

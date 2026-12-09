@@ -10,7 +10,8 @@ In: rr's version and its own code; the mode and which source flag was given; eac
 version (for api, the OpenAI SDK's version and the endpoint it sends to); effort; the codex sandbox; the Claude Code settings files the claude backend loads; the commands --allow-exec lets the reviewer run; the fail-on threshold; JSON mode; the timeout, because
 api drops its file attachments when too little of it is left; whether the text comes from
 another repository, which also turns attachments off; the standards docs as read; the extra
-instructions; and the prompt each backend assembles for every source shape. Out: --full,
+instructions; the --instructions-file text and the --schema-file bytes, through the prompt
+and schema hash; and the prompt each backend assembles for every source shape. Out: --full,
 which only decides how much of an answer is printed.
 
 Config files enter through the settings they resolve to, never as bytes or paths: a comment
@@ -148,13 +149,17 @@ def prompt_digest(
     json_output: bool,
     codex_sandbox: str,
     exec_commands: tuple[str, ...],
+    instructions: str | None = None,
+    output_schema: str | None = None,
 ) -> str:
     """sha256 over the prompt each selected backend would send, for every source shape.
 
     Assembled through each backend's own `prompt`, the function its `review` sends, so what
     is hashed cannot drift from what is sent. The output schema rides along in JSON mode:
     codex and api hand it to the model as a constraint, which is as much instruction as the
-    prompt text is.
+    prompt text is. A --schema-file schema is hashed as its bytes, which codex receives,
+    behind a marker, because it also switches the verdict from stated to derived: a file
+    that holds rr's own schema must not share a fingerprint with no file at all.
     """
     h = hashlib.sha256()
     for name, model in specs:
@@ -163,7 +168,8 @@ def prompt_digest(
                 mode=mode, content=None, docs_content=docs_content, extra=extra,
                 commit=None, pr=False, git_cmd=None, model=model,
                 json_output=json_output, codex_sandbox=codex_sandbox,
-                exec_commands=exec_commands,
+                exec_commands=exec_commands, instructions=instructions,
+                output_schema=output_schema,
             )
             for key, value in shape.items():
                 setattr(job, key, value)
@@ -171,7 +177,10 @@ def prompt_digest(
                 h.update(part.encode("utf-8"))
                 h.update(b"\0")
     if json_output:
-        h.update(json.dumps(REVIEW_SCHEMA, sort_keys=True).encode("utf-8"))
+        if output_schema is None:
+            h.update(json.dumps(REVIEW_SCHEMA, sort_keys=True).encode("utf-8"))
+        else:
+            h.update(b"schema-file\0" + output_schema.encode("utf-8"))
     return h.hexdigest()
 
 
@@ -228,6 +237,8 @@ def describe(
     extra: str | None,
     foreign_repo: bool,
     exec_commands: tuple[str, ...],
+    instructions: str | None = None,
+    output_schema: str | None = None,
 ) -> dict[str, Any]:
     """The fingerprint document `rr --fingerprint` prints.
 
@@ -270,7 +281,8 @@ def describe(
         "prompt_sha256": prompt_digest(
             mode, specs, docs_content=docs_content, extra=extra,
             json_output=settings.json, codex_sandbox=settings.codex_sandbox,
-            exec_commands=exec_commands,
+            exec_commands=exec_commands, instructions=instructions,
+            output_schema=output_schema,
         ),
     }
     doc["fingerprint"] = digest(material(doc))

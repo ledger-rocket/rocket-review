@@ -19,6 +19,7 @@ from rocket_review.backends import BACKENDS, available, base, missing_binary
 from rocket_review.backends.base import BackendError, ReviewJob
 from rocket_review.models import (
     BackendResult,
+    loads_strict,
     parse_backend_output,
     should_fail,
     to_envelope,
@@ -86,6 +87,94 @@ def read_files(paths: list[str]) -> str:
             sys.exit(1)
         parts.append(f"=== {path} ===\n{text}")
     return "\n\n".join(parts)
+
+
+def read_instructions(path: str | None) -> str | None:
+    """`--instructions-file`: the text that replaces the built-in rubric. Exits 1 when unusable."""
+    if path is None:
+        return None
+    text = _read_named("--instructions-file", path)
+    if not text.strip():
+        print(f"Error: --instructions-file {path} is empty.", file=sys.stderr)
+        sys.exit(1)
+    return text
+
+
+def read_schema(path: str | None) -> str | None:
+    """`--schema-file`: the bytes of a JSON object, kept as read. Exits 1 when unusable."""
+    if path is None:
+        return None
+    text = _read_named("--schema-file", path)
+    try:
+        # Strict: a repeated `required` would reach the prompt-only backends twice and rr's
+        # parser once, and NaN or Infinity is refused by codex's reader.
+        schema = loads_strict(text)
+    except (ValueError, RecursionError) as e:
+        print(f"Error: --schema-file {path} is not JSON: {e}", file=sys.stderr)
+        sys.exit(1)
+    if not isinstance(schema, dict):
+        print(f"Error: --schema-file {path} is not a JSON object.", file=sys.stderr)
+        sys.exit(1)
+    # rr checks an answer for these keys, so a malformed list fails here, before any backend
+    # is paid for, rather than in the parse after every one has run.
+    required = schema.get("required", [])
+    if not isinstance(required, list) or not all(isinstance(k, str) for k in required):
+        print(f"Error: --schema-file {path}: `required` is not a list of key names.",
+              file=sys.stderr)
+        sys.exit(1)
+    def local(node: object) -> object:
+        # A `#/...` reference within the file, as a generated schema writes `$defs`.
+        seen = 0
+        while isinstance(node, dict) and isinstance(node.get("$ref"), str) and seen < 32:
+            ref, node, seen = node["$ref"], schema, seen + 1
+            if not ref.startswith("#/"):
+                return None
+            for key in ref[2:].split("/"):
+                key = key.replace("~1", "/").replace("~0", "~")
+                node = node.get(key) if isinstance(node, dict) else None
+        return node
+
+    root = local(schema)
+    props = local(root.get("properties")) if isinstance(root, dict) else None
+    findings = local(props.get("findings")) if isinstance(props, dict) else None
+    items = local(findings.get("items")) if isinstance(findings, dict) else None
+    item_props = local(items.get("properties")) if isinstance(items, dict) else None
+    if not isinstance(item_props, dict) or not {"severity", "title"} <= item_props.keys():
+        print(f"Error: --schema-file {path}: rr reads `findings[].severity` and "
+              "`findings[].title`, and the schema must define them.", file=sys.stderr)
+        sys.exit(1)
+    return text
+
+
+def _read_named(flag: str, path: str) -> str:
+    """The file's text with its line endings as written, so what rr sends and hashes is its bytes.
+
+    The same .git guard as a --docs path the user names: a symlink into repository metadata
+    would put a credentialed remote URL into the prompt. The guard judges a path and the read
+    is of a descriptor, so the two are one file only when their identities match; a checkout
+    that swaps a symlink in between breaks that.
+    """
+    try:
+        # Non-blocking, and checked on the open descriptor: a FIFO or a device would
+        # otherwise block before any backend timeout starts.
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        with open(fd, encoding="utf-8", newline="") as f:
+            resolved = resolve_doc_path(Path(path), user_named=True, base=Path.cwd())
+            if resolved is None:
+                print(f"Error: refusing {flag} {path!r} — {NAMED_DOC_RULE}.", file=sys.stderr)
+                sys.exit(1)
+            opened = os.fstat(fd)
+            if not stat.S_ISREG(opened.st_mode):
+                print(f"Error: {flag} {path} is not a regular file.", file=sys.stderr)
+                sys.exit(1)
+            judged = resolved.stat()
+            if (opened.st_dev, opened.st_ino) != (judged.st_dev, judged.st_ino):
+                print(f"Error: {flag} {path} changed while rr read it.", file=sys.stderr)
+                sys.exit(1)
+            return f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        print(f"Error: could not read {flag} {path}: {e}", file=sys.stderr)
+        sys.exit(1)
 
 
 @dataclass(frozen=True)
@@ -876,6 +965,17 @@ def _run():
     )
     parser.add_argument("--prompt", help="Additional review instructions")
     parser.add_argument(
+        "--instructions-file", metavar="PATH",
+        help="Review instructions that replace rr's built-in rubric for every backend. "
+             "--prompt still appends after them.",
+    )
+    parser.add_argument(
+        "--schema-file", metavar="PATH",
+        help="A JSON output schema that replaces rr's own in --json mode. The answer then "
+             "states no verdict: rr derives it, needs_fixes for any critical, high or "
+             "unknown-rank finding, else approve. Needs --json and --instructions-file.",
+    )
+    parser.add_argument(
         "--effort", default=None, metavar="LEVEL",
         help="Reasoning effort, passed through to the backend (values differ per backend: "
              "codex/api e.g. minimal|low|medium|high; claude low|medium|high|xhigh|max). "
@@ -985,6 +1085,17 @@ def _run():
             file=sys.stderr,
         )
         sys.exit(1)
+
+    if args.schema_file and not settings.json:
+        print("Error: --schema-file requires --json (the answer must be parsed to derive its "
+              "verdict)." + where_set(settings, "json"), file=sys.stderr)
+        sys.exit(1)
+    if args.schema_file and not args.instructions_file:
+        print("Error: --schema-file requires --instructions-file: rr's own rubric asks for "
+              "rr's own schema.", file=sys.stderr)
+        sys.exit(1)
+    instructions = read_instructions(args.instructions_file)
+    output_schema = read_schema(args.schema_file)
 
     if args.repo and not args.pr:
         print("Error: --repo only applies with --pr.", file=sys.stderr)
@@ -1114,6 +1225,7 @@ def _run():
         doc = fingerprint.describe(
             mode=mode, source=source, specs=specs, settings=settings, docs_content=docs,
             extra=args.prompt, foreign_repo=bool(args.repo), exec_commands=exec_commands,
+            instructions=instructions, output_schema=output_schema,
         )
         print(json.dumps(doc, indent=2))
         sys.exit(0)
@@ -1193,6 +1305,8 @@ def _run():
         codex_sandbox=settings.codex_sandbox,
         claude_setting_sources=settings.claude_setting_sources,
         exec_commands=exec_commands,
+        instructions=instructions,
+        output_schema=output_schema,
         foreign_repo=bool(args.repo),
         changed_paths=changed_paths,
     )
@@ -1233,7 +1347,10 @@ def _run():
         if error is not None:
             results.append(BackendResult(backend=name, model=model, error=error))
         elif settings.json:
-            results.append(parse_backend_output(raw, name, model))
+            results.append(parse_backend_output(
+                raw, name, model,
+                derive_schema=None if output_schema is None else json.loads(output_schema),
+            ))
         else:
             results.append(BackendResult(backend=name, model=model, raw=raw))
 

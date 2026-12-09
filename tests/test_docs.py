@@ -323,6 +323,44 @@ def test_a_doc_symlinked_into_an_external_gitdir_is_still_metadata(tmp_path, mon
     assert "real standards" in collect_docs(["real.md"], None)
 
 
+@pytest.mark.parametrize("pointer", ["absolute", "relative"])
+@pytest.mark.parametrize("target", ["gitdir", "commondir"])
+def test_a_doc_symlinked_into_a_worktrees_git_directory_is_still_metadata(tmp_path, monkeypatch,
+                                                                         target, pointer):
+    # A linked worktree's .git is a file that names its git directory, and that directory's
+    # commondir names the one that holds config. Neither path carries a .git component.
+    common = tmp_path / "meta"
+    gitdir = common / "worktrees" / "wt"
+    gitdir.mkdir(parents=True)
+    (common / "config").write_text(f'[remote "o"]\n\turl = https://x:{SECRET}@h/r.git\n')
+    (gitdir / "commondir").write_text("../..\n")
+    (gitdir / "HEAD").write_text("ref: refs/heads/main\n")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".git").write_text(
+        f"gitdir: {gitdir if pointer == 'absolute' else '../meta/worktrees/wt'}\n")
+    (repo / "cfg.md").symlink_to((common / "config") if target == "commondir" else (gitdir / "HEAD"))
+    (repo / "real.md").write_text("real standards\n")
+    monkeypatch.chdir(repo)
+    with pytest.raises(SystemExit):
+        collect_docs(["cfg.md"], None)
+    assert "real standards" in collect_docs(["real.md"], None)
+
+
+@pytest.mark.parametrize("pointer", ["not a pointer\n", "gitdir: missing\n", "gitdir: real.md\n",
+                                     "gitdir: \n"])
+def test_a_checkout_whose_git_dir_cannot_be_located_refuses_its_docs(tmp_path, monkeypatch,
+                                                                    capsys, pointer):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".git").write_text(pointer)
+    (repo / "real.md").write_text("real standards\n")
+    monkeypatch.chdir(repo)
+    with pytest.raises(SystemExit):
+        collect_docs(["real.md"], None)
+    assert "cannot locate the git directories" in capsys.readouterr().err
+
+
 def test_discovery_reads_a_symlinked_doc_from_where_it_really_is(tmp_path, monkeypatch):
     # The same rule the named route follows: a discovered doc that is a symlink has its
     # links judged from the file's own directory, not the symlink's.
