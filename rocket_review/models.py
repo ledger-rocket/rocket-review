@@ -130,7 +130,7 @@ def _single_answer(text: str) -> dict | None:
     """
     try:
         whole = json.loads(text)
-    except json.JSONDecodeError:
+    except ValueError:
         pass
     else:
         return whole if isinstance(whole, dict) else None
@@ -140,7 +140,7 @@ def _single_answer(text: str) -> dict | None:
     for candidate in [*re.findall(r"```(?:json)?\s*\n(.*?)```", text, re.DOTALL), *span]:
         try:
             obj = json.loads(candidate)
-        except json.JSONDecodeError:
+        except ValueError:
             continue
         if isinstance(obj, dict) and obj not in found:
             found.append(obj)
@@ -154,11 +154,10 @@ def _parse_derived(text: str, schema: dict, backend: str, model: str | None) -> 
     obj = _single_answer(text)
     # claude and opencode enforce no schema, so an answer missing what the caller's schema
     # requires, or with a summary that is not text, is no review.
-    required = schema.get("required", [])
     if (
         obj is None
         or not isinstance(obj.get("findings"), list)
-        or (isinstance(required, list) and any(k not in obj for k in required))
+        or any(k not in obj for k in schema.get("required", []))
         or not isinstance(obj.get("summary"), (str, type(None)))
     ):
         return unparsable()

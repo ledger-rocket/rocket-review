@@ -278,6 +278,11 @@ def test_an_answer_that_is_not_one_review_of_the_schema_is_a_parse_error(reply):
     assert parse_backend_output(reply, "claude", "m", derive_schema=DERIVE).parse_error
 
 
+def test_an_answer_with_an_integer_past_pythons_limit_is_a_parse_error():
+    reply = '{"summary": "s", "notes": "n", "findings": [], "n": ' + "9" * 5000 + "}"
+    assert parse_backend_output(reply, "claude", "m", derive_schema=DERIVE).parse_error
+
+
 def test_one_fenced_answer_with_prose_around_it_parses():
     reply = "Here is the review.\n```json\n" + ci_reply("high") + "\n```\n"
     result = parse_backend_output(reply, "claude", "m", derive_schema=DERIVE)
@@ -362,6 +367,8 @@ def test_the_schema_file_needs_json_and_an_instructions_file(monkeypatch, capsys
     # Python reads NaN and an integer past its digit limit; neither is a schema codex reads.
     (INSTRUCTIONS, '{"minimum": NaN}', "is not JSON"),
     (INSTRUCTIONS, '{"minimum": ' + "9" * 5000 + "}", "is not JSON"),
+    (INSTRUCTIONS, '{"required": "summary"}', "`required` is not a list of key names"),
+    (INSTRUCTIONS, '{"required": [["summary"]]}', "`required` is not a list of key names"),
 ])
 def test_an_unusable_file_is_refused(monkeypatch, capsys, tmp_path, instructions, schema,
                                      message):

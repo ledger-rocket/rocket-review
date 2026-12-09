@@ -112,6 +112,13 @@ def read_schema(path: str | None) -> str | None:
     if not isinstance(schema, dict):
         print(f"Error: --schema-file {path} is not a JSON object.", file=sys.stderr)
         sys.exit(1)
+    # rr checks an answer for these keys, so a malformed list fails here, before any backend
+    # is paid for, rather than in the parse after every one has run.
+    required = schema.get("required", [])
+    if not isinstance(required, list) or not all(isinstance(k, str) for k in required):
+        print(f"Error: --schema-file {path}: `required` is not a list of key names.",
+              file=sys.stderr)
+        sys.exit(1)
     return text
 
 
