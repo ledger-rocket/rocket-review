@@ -146,38 +146,28 @@ def loads_strict(text: str) -> object:
     return _STRICT.decode(text)
 
 
-_OBJECT_OR_ARRAY = re.compile(r"\{|\[\s*\{")
-_JSON_OBJECT_START = re.compile(r'\{\s*"')
+_FENCE = re.compile(r"```[^\n]*\n(.*?)```", re.DOTALL)
 
 
 def _single_answer(text: str) -> dict | None:
     """The one answer object a reply holds, or None when it holds none or several.
 
-    No stated verdict backs a derived one, so a reply that holds an example object beside
-    the real one, fenced or not, must not be read as either. An object counts when it has a
-    `findings` key, so a `{}` in prose does not. An object that starts as JSON and does not
-    decode is a cut-off answer, and an array around an object is a wrapper: either makes the
-    reply unreadable, rather than leaving an example beside it to stand for the answer.
+    No stated verdict backs a derived one, so nothing in the reply may stand for the answer
+    but the answer: the whole reply is one JSON object, or it holds one fenced block that is
+    one, and no brace outside it. An example beside the answer, a second copy, an array
+    around it or a cut-off answer makes the reply unreadable.
     """
-    found: list[dict] = []
-    pos = 0
-    while (match := _OBJECT_OR_ARRAY.search(text, pos)) is not None:
-        if match.group().startswith("["):
+    try:
+        obj = _STRICT.decode(text)
+    except (ValueError, RecursionError):
+        blocks = _FENCE.findall(text)
+        if len(blocks) != 1 or "{" in _FENCE.sub("", text):
             return None
-        i = match.start()
         try:
-            obj, end = _STRICT.raw_decode(text, i)
-        except _NotJson:
+            obj = _STRICT.decode(blocks[0])
+        except (ValueError, RecursionError):
             return None
-        except ValueError:
-            if _JSON_OBJECT_START.match(text, i):
-                return None
-            pos = i + 1
-            continue
-        if "findings" in obj:
-            found.append(obj)
-        pos = end
-    return found[0] if len(found) == 1 else None
+    return obj if isinstance(obj, dict) else None
 
 
 def _parse_derived(text: str, schema: dict, backend: str, model: str | None) -> BackendResult:

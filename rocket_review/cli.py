@@ -109,7 +109,7 @@ def read_schema(path: str | None) -> str | None:
         # Strict: a repeated `required` would reach the prompt-only backends twice and rr's
         # parser once, and NaN or Infinity is refused by codex's reader.
         schema = loads_strict(text)
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         print(f"Error: --schema-file {path} is not JSON: {e}", file=sys.stderr)
         sys.exit(1)
     if not isinstance(schema, dict):
@@ -121,6 +121,14 @@ def read_schema(path: str | None) -> str | None:
     if not isinstance(required, list) or not all(isinstance(k, str) for k in required):
         print(f"Error: --schema-file {path}: `required` is not a list of key names.",
               file=sys.stderr)
+        sys.exit(1)
+    props = schema.get("properties")
+    findings = props.get("findings") if isinstance(props, dict) else None
+    items = findings.get("items") if isinstance(findings, dict) else None
+    item_props = items.get("properties") if isinstance(items, dict) else None
+    if not isinstance(item_props, dict) or not {"severity", "title"} <= item_props.keys():
+        print(f"Error: --schema-file {path}: rr reads `findings[].severity` and "
+              "`findings[].title`, and the schema must define them.", file=sys.stderr)
         sys.exit(1)
     return text
 

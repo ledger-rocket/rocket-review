@@ -347,6 +347,18 @@ def test_a_doc_symlinked_into_a_worktrees_git_directory_is_still_metadata(tmp_pa
     assert "real standards" in collect_docs(["real.md"], None)
 
 
+@pytest.mark.parametrize("pointer", ["not a pointer\n", "gitdir: missing\n"])
+def test_a_checkout_whose_git_dir_cannot_be_located_refuses_its_docs(tmp_path, monkeypatch,
+                                                                    pointer):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / ".git").write_text(pointer)
+    (repo / "real.md").write_text("real standards\n")
+    monkeypatch.chdir(repo)
+    with pytest.raises(SystemExit):
+        collect_docs(["real.md"], None)
+
+
 def test_discovery_reads_a_symlinked_doc_from_where_it_really_is(tmp_path, monkeypatch):
     # The same rule the named route follows: a discovered doc that is a symlink has its
     # links judged from the file's own directory, not the symlink's.

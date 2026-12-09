@@ -230,7 +230,9 @@ def is_repository_metadata(resolved: Path, base: Path) -> bool:
     try:
         # By identity, not spelling: on a case-insensitive volume `meta/config` and
         # `Meta/config` are one file.
-        metadata = {_identity(d) for d in _metadata_dirs(root)} - {None}
+        metadata = {_identity(d) for d in _metadata_dirs(root)}
+        if None in metadata:
+            raise ValueError("a git directory the checkout names is missing")
         return any(_identity(p) in metadata for p in [resolved, *resolved.parents])
     except (OSError, ValueError):
         # Metadata that cannot be located cannot be ruled out.
@@ -256,8 +258,9 @@ def _metadata_dirs(root: Path) -> list[Path]:
     dirs = [dot_git]
     if dot_git.is_file():
         pointer = _git_path_record(dot_git)
-        if pointer.startswith("gitdir: "):
-            dirs.append(root / pointer.removeprefix("gitdir: "))
+        if not pointer.startswith("gitdir: "):
+            raise ValueError(f"{dot_git} is not a gitdir pointer")
+        dirs.append(root / pointer.removeprefix("gitdir: "))
     for d in list(dirs):
         if (d / "commondir").is_file():
             dirs.append(d / _git_path_record(d / "commondir"))

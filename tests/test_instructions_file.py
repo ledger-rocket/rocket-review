@@ -10,6 +10,7 @@ import io
 import json
 import os
 import signal
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -280,6 +281,13 @@ def test_a_null_body_falls_back_to_why():
     "```json\n[" + ci_reply() + "]\n```",
     # Two copies: rr does not judge whether they agree.
     ci_reply("low") + "\n" + ci_reply("low"),
+    '["completed", ' + ci_reply() + "]",
+    # A fenced empty example, then an answer cut off after its first brace.
+    '```json\n{"summary": "", "findings": [], "notes": ""}\n```\n```json\n{',
+    # A brace outside the one fence: rr does not judge which object is the answer.
+    "The handler now returns {} on error.\n```json\n" + ci_reply("low") + "\n```",
+    # Nesting past the decoder's depth limit raises RecursionError, not ValueError.
+    '{"findings": ' + "[" * 100000 + "]" * 100000 + "}",
     # Prose around an object that lacks what the schema requires.
     'I could not run git diff in this sandbox. {"findings": []}',
     json.dumps({"summary": {"text": "s"}, "findings": [], "notes": "n"}),
@@ -295,13 +303,6 @@ def test_an_answer_that_is_not_one_review_of_the_schema_is_a_parse_error(reply):
 def test_an_answer_with_an_integer_past_pythons_limit_is_a_parse_error():
     reply = '{"summary": "s", "notes": "n", "findings": [], "n": ' + "9" * 5000 + "}"
     assert parse_backend_output(reply, "claude", "m", derive_schema=DERIVE).parse_error
-
-
-def test_an_object_in_prose_that_cannot_be_an_answer_does_not_count():
-    reply = "The handler now returns {} on error.\n```json\n" + ci_reply("low") + "\n```"
-    result = parse_backend_output(reply, "claude", "m", derive_schema=DERIVE)
-    assert not result.parse_error
-    assert result.verdict == "approve"
 
 
 def test_one_fenced_answer_with_prose_around_it_parses():
@@ -390,6 +391,10 @@ def test_the_schema_file_needs_json_and_an_instructions_file(monkeypatch, capsys
     (INSTRUCTIONS, '{"minimum": ' + "9" * 5000 + "}", "is not JSON"),
     (INSTRUCTIONS, '{"required": "summary"}', "`required` is not a list of key names"),
     (INSTRUCTIONS, '{"required": [["summary"]]}', "`required` is not a list of key names"),
+    (INSTRUCTIONS, '{"properties": {"issues": {}}}', "must define them"),
+    (INSTRUCTIONS, '{"properties": {"findings": {"items": {"properties": {"title": {}}}}}}',
+     "must define them"),
+    (INSTRUCTIONS, "[" * 100000 + "]" * 100000, "is not JSON"),
 ])
 def test_an_unusable_file_is_refused(monkeypatch, capsys, tmp_path, instructions, schema,
                                      message):
@@ -410,6 +415,28 @@ def test_a_missing_file_is_refused(monkeypatch, capsys, tmp_path, files):
     ])
     assert code == 1
     assert "absent" in err
+
+
+@pytest.mark.parametrize("target", ["config", "elsewhere"])
+def test_an_instructions_file_in_a_worktree_is_judged_against_its_git_dirs(
+        monkeypatch, capsys, tmp_path, files, target):
+    main_repo, wt = tmp_path / "main", tmp_path / "wt"
+    for cmd in (["git", "init", "-q", str(main_repo)],
+                ["git", "-C", str(main_repo), "commit", "-q", "--allow-empty", "-m", "i"],
+                ["git", "-C", str(main_repo), "worktree", "add", "-q", str(wt)]):
+        subprocess.run(cmd, check=True, env={**os.environ, "GIT_AUTHOR_NAME": "t",
+                       "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+                       "GIT_COMMITTER_EMAIL": "t@t"})
+    instructions = files[0] if target == "elsewhere" else wt / "prompt.md"
+    if target == "config":
+        instructions.symlink_to(main_repo / ".git" / "config")
+    monkeypatch.chdir(wt)
+    monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: None)
+    code, _, err = _run(monkeypatch, capsys, [
+        "--fingerprint", "--mode", "diff", *_review_args(instructions, files[1]),
+    ])
+    assert (code, "refusing --instructions-file" in err) == (
+        (1, True) if target == "config" else (0, False)), err
 
 
 def test_an_instructions_file_that_resolves_into_git_is_refused(monkeypatch, capsys, tmp_path,
