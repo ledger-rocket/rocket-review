@@ -289,7 +289,7 @@ def review_instructions(job: ReviewJob) -> str:
     if job.instructions is None:
         return get_prompt(job.mode, job.docs_content, job.json_output)
     if job.json_output and job.output_schema is None:
-        return job.instructions.rstrip() + "\n" + JSON_OUTPUT_ADDENDUM
+        return job.instructions + "\n" + JSON_OUTPUT_ADDENDUM
     return job.instructions
 
 

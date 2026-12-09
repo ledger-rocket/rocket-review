@@ -417,9 +417,17 @@ and `--instructions-file`, because rr's own rubric asks for rr's own schema. The
 names no verdict, and rr derives one: `needs_fixes` when a finding is ranked `critical` or
 `high` or carries a rank rr does not know, else `approve`, never `blocker`. A verdict the
 answer states anyway is ignored. A finding's `body` becomes `why`, and an empty `file` or a
-`line` of 0 is read as unknown. The answer still needs a `findings` array whose `file`,
-`body` and `fix` are text and whose `line` is an integer, or it fails the gate as
-unparsable. rr reads only those fields; the rest of the answer is kept in the raw output.
+`line` of 0 is read as unknown. The answer fails the gate as unparsable unless it is one
+JSON object that holds every key the schema's top-level `required` names, a text `summary`
+if any, and a `findings` array. Each finding needs a text `severity` (rr ranks
+`critical`, `high`, `medium` and `low`) and a text `title`, and its `file`, `body` and
+`fix` must be text and its `line` an integer. rr reads only those fields; the rest of the
+answer is kept in the raw output. codex and `api` enforce the schema in OpenAI's strict
+mode, which needs `additionalProperties: false` and every property in `required` on each
+object.
+
+The instructions file replaces the rubric's request to check `--docs` standards too: rr
+still attaches the docs, and the file must ask for them itself.
 
 With `--instructions-file` and `--json` but no `--schema-file`, the answer is rr's own JSON
 shape, and rr adds its description of that shape after the instructions.

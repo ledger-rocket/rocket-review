@@ -9,6 +9,7 @@ ranks, as the CI parser does.
 import dataclasses
 import io
 import json
+import os
 import sys
 import types
 from pathlib import Path
@@ -49,6 +50,10 @@ CI_SCHEMA = json.dumps({
         "notes": {"type": "string"},
     },
 }, indent=2) + "\n"
+
+
+# What the CLI hands the parser for a --schema-file run: the schema, parsed.
+DERIVE = json.loads(CI_SCHEMA)
 
 
 def job(**kw):
@@ -126,9 +131,19 @@ def test_instructions_in_prose_mode_carry_no_format_section(backend):
     assert "JSON RESPONSE FORMAT" not in prompt
 
 
-def test_the_new_job_fields_come_last_so_positional_callers_keep_theirs():
-    assert [f.name for f in dataclasses.fields(ReviewJob)][-2:] == ["instructions",
-                                                                    "output_schema"]
+def test_a_positional_job_keeps_its_fields():
+    # Every field before the new ones, given by position as a caller before them would.
+    names = [f.name for f in dataclasses.fields(ReviewJob)]
+    earlier = names[:names.index("instructions")]
+    values = [object() for _ in earlier]
+    built = ReviewJob(*values)
+    assert [getattr(built, n) for n in earlier] == values
+    assert (built.instructions, built.output_schema) == (None, None)
+
+
+def test_the_api_keeps_the_instructions_bytes_before_rrs_format_section():
+    text = "CI-PROMPT-4f2a: review.  \r\n"
+    assert api.prompt(job(instructions=text)).startswith(text)
 
 
 # --- schema -----------------------------------------------------------------------------
@@ -193,7 +208,7 @@ def test_the_openai_request_carries_the_schema_file(monkeypatch):
     (("severe",), "needs_fixes"),
 ])
 def test_a_ci_reply_parses_with_the_derived_verdict(severities, verdict):
-    result = parse_backend_output(ci_reply(*severities), "codex", "m", derive_verdict=True)
+    result = parse_backend_output(ci_reply(*severities), "codex", "m", derive_schema=DERIVE)
     assert not result.parse_error
     assert result.verdict == verdict
     assert result.summary == "the change"
@@ -202,7 +217,7 @@ def test_a_ci_reply_parses_with_the_derived_verdict(severities, verdict):
 
 def test_a_ci_finding_maps_body_to_why_and_drops_the_unknown_location():
     first, second = parse_backend_output(
-        ci_reply("high", "low"), "codex", "m", derive_verdict=True,
+        ci_reply("high", "low"), "codex", "m", derive_schema=DERIVE,
     ).findings
     assert (first.file, first.line, first.why) == ("a.sh", 7, "body 0")
     assert (second.file, second.line, second.why) == (None, None, "body 1")
@@ -211,14 +226,14 @@ def test_a_ci_finding_maps_body_to_why_and_drops_the_unknown_location():
 def test_a_stated_verdict_is_ignored_when_the_verdict_is_derived():
     reply = json.loads(ci_reply("low"))
     reply["verdict"] = "blocker"
-    result = parse_backend_output(json.dumps(reply), "codex", "m", derive_verdict=True)
+    result = parse_backend_output(json.dumps(reply), "codex", "m", derive_schema=DERIVE)
     assert result.verdict == "approve"
 
 
 def test_a_derived_finding_keeps_why_and_fix_when_it_carries_them():
     reply = {"findings": [{"severity": "low", "title": "t", "why": "w", "fix": "f"}]}
     (finding,) = parse_backend_output(json.dumps(reply), "codex", "m",
-                                      derive_verdict=True).findings
+                                      derive_schema={}).findings
     assert (finding.why, finding.fix) == ("w", "f")
 
 
@@ -228,14 +243,45 @@ def test_a_derived_finding_keeps_why_and_fix_when_it_carries_them():
 def test_a_derived_finding_of_the_wrong_type_is_a_parse_error(field, value):
     finding = {"severity": "low", "title": "t", field: value}
     result = parse_backend_output(json.dumps({"findings": [finding]}), "codex", "m",
-                                  derive_verdict=True)
+                                  derive_schema={})
     assert result.parse_error
 
 
 def test_a_reply_with_no_findings_list_is_still_a_parse_error():
     result = parse_backend_output('{"summary": "s", "notes": "n"}', "codex", "m",
-                                  derive_verdict=True)
+                                  derive_schema={})
     assert result.parse_error
+
+
+def test_a_null_body_falls_back_to_why():
+    reply = {"findings": [{"severity": "low", "title": "t", "body": None, "why": "w"}]}
+    (finding,) = parse_backend_output(json.dumps(reply), "claude", "m",
+                                      derive_schema={}).findings
+    assert finding.why == "w"
+
+
+@pytest.mark.parametrize("reply", [
+    # An example object before the real one: neither may stand for the answer.
+    'Shape:\n```json\n{"summary": "s", "findings": [], "notes": "n"}\n```\nReview:\n```json\n'
+    + ci_reply("high") + "\n```",
+    # An array around the answer.
+    "[" + ci_reply() + "]",
+    # Prose around an object that lacks what the schema requires.
+    'I could not run git diff in this sandbox. {"findings": []}',
+    json.dumps({"summary": {"text": "s"}, "findings": [], "notes": "n"}),
+    json.dumps({"summary": "s", "notes": "n", "findings": [
+        {"severity": "low", "title": ["t"], "file": "", "line": 0, "pr_hook": "", "body": "b"}]}),
+    json.dumps({"summary": "s", "notes": "n", "findings": [
+        {"severity": 3, "title": "t", "file": "", "line": 0, "pr_hook": "", "body": "b"}]}),
+])
+def test_an_answer_that_is_not_one_review_of_the_schema_is_a_parse_error(reply):
+    assert parse_backend_output(reply, "claude", "m", derive_schema=DERIVE).parse_error
+
+
+def test_one_fenced_answer_with_prose_around_it_parses():
+    reply = "Here is the review.\n```json\n" + ci_reply("high") + "\n```\n"
+    result = parse_backend_output(reply, "claude", "m", derive_schema=DERIVE)
+    assert result.verdict == "needs_fixes"
 
 
 # --- command line -----------------------------------------------------------------------
@@ -278,7 +324,7 @@ def _review_args(instructions, schema):
 def test_a_review_with_both_files_gates_on_the_derived_verdict(monkeypatch, capsys, files):
     seen = []
     _fake_backends(monkeypatch, ci_reply("medium"), seen)
-    monkeypatch.setattr("sys.stdin", __import__("io").StringIO("diff --git a/x b/x\n"))
+    monkeypatch.setattr("sys.stdin", io.StringIO("diff --git a/x b/x\n"))
     code, out, err = _run(monkeypatch, capsys, _review_args(*files))
     assert code == 0, err
     envelope = json.loads(out)
@@ -286,7 +332,7 @@ def test_a_review_with_both_files_gates_on_the_derived_verdict(monkeypatch, caps
     assert {(j.instructions, j.output_schema) for j in seen} == {(INSTRUCTIONS, CI_SCHEMA)}
 
     _fake_backends(monkeypatch, ci_reply("high"), [])
-    monkeypatch.setattr("sys.stdin", __import__("io").StringIO("diff --git a/x b/x\n"))
+    monkeypatch.setattr("sys.stdin", io.StringIO("diff --git a/x b/x\n"))
     code, out, err = _run(monkeypatch, capsys, _review_args(*files))
     assert code == 2, err
     assert json.loads(out)["summary"]["verdicts"][0]["verdict"] == "needs_fixes"
@@ -361,7 +407,8 @@ def test_the_schema_file_reaches_codex_with_its_line_endings(monkeypatch, capsys
 
     def fake_run(cmd, *, stdin=None, timeout=900):
         sent["schema"] = Path(cmd[cmd.index("--output-schema") + 1]).read_bytes()
-        sent["prompt"] = stdin
+        prompt_file = cmd[-1].removeprefix("Read the file ").split(" for your full")[0]
+        sent["prompt"] = Path(prompt_file).read_bytes()
         Path(cmd[cmd.index("-o") + 1]).write_text(ci_reply())
         return ""
 
@@ -375,6 +422,18 @@ def test_the_schema_file_reaches_codex_with_its_line_endings(monkeypatch, capsys
     ])
     assert code == 0, err
     assert sent["schema"] == crlf
+    assert b"review this pull request.\r\nAnswer" in sent["prompt"]
+
+
+def test_a_special_file_is_refused_before_it_is_opened(monkeypatch, capsys, tmp_path, files):
+    fifo = tmp_path / "prompt.fifo"
+    os.mkfifo(fifo)
+    monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: None)
+    code, _, err = _run(monkeypatch, capsys, [
+        "--fingerprint", "--mode", "diff", *_review_args(fifo, files[1]),
+    ])
+    assert code == 1
+    assert "is not a regular file" in err
 
 
 def test_instructions_in_rrs_own_json_gate_on_the_stated_verdict(monkeypatch, capsys, files):
@@ -392,12 +451,16 @@ def test_instructions_in_rrs_own_json_gate_on_the_stated_verdict(monkeypatch, ca
 
 # --- fingerprint ------------------------------------------------------------------------
 
-def _fingerprint(monkeypatch, capsys, instructions, schema):
+def _fingerprint(monkeypatch, capsys, instructions, schema=None, backend="codex,claude"):
     monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: None)
     monkeypatch.setattr("rocket_review.fingerprint.cli_version", lambda binary: f"{binary} 1")
+    args = _review_args(instructions, schema or "unused")
+    args[args.index("--backend") + 1] = backend
+    if schema is None:
+        i = args.index("--schema-file")
+        del args[i:i + 2]
     code, out, err = _run(monkeypatch, capsys, [
-        "--fingerprint", "--mode", "diff", "--effort", "high",
-        *_review_args(instructions, schema),
+        "--fingerprint", "--mode", "diff", "--effort", "high", *args,
     ])
     assert code == 0, err
     return json.loads(out)["fingerprint"]
@@ -406,26 +469,28 @@ def _fingerprint(monkeypatch, capsys, instructions, schema):
 @pytest.mark.parametrize("which", ["instructions", "schema"])
 def test_one_changed_byte_in_either_file_moves_the_fingerprint(monkeypatch, capsys, files,
                                                                 which):
-    before = _fingerprint(monkeypatch, capsys, *files)
+    # codex alone: its prompt does not carry the schema, so only the hashed bytes can move it.
+    before = _fingerprint(monkeypatch, capsys, *files, backend="codex")
     path = files[0] if which == "instructions" else files[1]
     text = path.read_text()
     # A whitespace byte in the schema reaches codex too: it gets the file's bytes.
     path.write_text(text.replace("review", "reviev") if which == "instructions"
                     else text.replace("  ", "   ", 1))
-    assert _fingerprint(monkeypatch, capsys, *files) != before
+    assert _fingerprint(monkeypatch, capsys, *files, backend="codex") != before
 
 
 def test_a_schema_file_that_holds_rrs_own_schema_still_moves_the_fingerprint(
-        monkeypatch, capsys, files):
+        monkeypatch, capsys, tmp_path):
     # The file switches the verdict from stated to derived, so it is not the same review.
-    instructions, schema = files
+    # codex gets the same prompt in both runs, and the same schema, so only the marker for a
+    # --schema-file can tell them apart.
+    plain = tmp_path / "plain.txt"
+    plain.write_text(INSTRUCTIONS)
+    with_format = tmp_path / "with-format.txt"
+    with_format.write_text(INSTRUCTIONS + "\n" + JSON_OUTPUT_ADDENDUM)
+    schema = tmp_path / "rr-schema.json"
     schema.write_text(json.dumps(REVIEW_SCHEMA, sort_keys=True))
-    with_file = _fingerprint(monkeypatch, capsys, instructions, schema)
-    monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: None)
-    monkeypatch.setattr("rocket_review.fingerprint.cli_version", lambda binary: f"{binary} 1")
-    code, out, err = _run(monkeypatch, capsys, [
-        "--fingerprint", "--mode", "diff", "--effort", "high", "--json", "--fail-on", "high",
-        "--backend", "codex,claude", "--instructions-file", str(instructions),
-    ])
-    assert code == 0, err
-    assert json.loads(out)["fingerprint"] != with_file
+    assert codex.prompt(job(instructions=INSTRUCTIONS)) == codex.prompt(
+        job(instructions=with_format.read_text(), output_schema=schema.read_text()))
+    with_file = _fingerprint(monkeypatch, capsys, with_format, schema, backend="codex")
+    assert _fingerprint(monkeypatch, capsys, plain, backend="codex") != with_file

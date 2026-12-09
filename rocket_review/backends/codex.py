@@ -62,15 +62,16 @@ def review(job: ReviewJob) -> str:
             cmd += ["-c", f"model_reasoning_effort={job.effort}"]
         if job.json_output:
             with tempfile.NamedTemporaryFile(
-                mode="w", suffix=".json", delete=False, encoding="utf-8",
+                mode="w", suffix=".json", delete=False, encoding="utf-8", newline="",
             ) as sf:
+                # Recorded before the write, so a failed write still leaves nothing behind.
+                schema_file = Path(sf.name)
                 # A caller's --schema-file goes over as its bytes, the bytes the fingerprint
                 # hashes.
                 if job.output_schema:
                     sf.write(job.output_schema)
                 else:
                     json.dump(REVIEW_SCHEMA, sf)
-                schema_file = Path(sf.name)
             cmd += ["--output-schema", str(schema_file)]
         cmd.append(f"Read the file {prompt_file} for your full instructions, then follow them.")
         timeout = base.TIMEOUT if job.timeout is None else job.timeout

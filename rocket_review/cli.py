@@ -130,6 +130,10 @@ def _read_named(flag: str, path: str) -> str:
     if resolved is None:
         print(f"Error: refusing {flag} {path!r} — {NAMED_DOC_RULE}.", file=sys.stderr)
         sys.exit(1)
+    # A FIFO or a device would block the open before any backend timeout starts.
+    if not resolved.is_file():
+        print(f"Error: {flag} {path} is not a regular file.", file=sys.stderr)
+        sys.exit(1)
     try:
         with resolved.open(encoding="utf-8", newline="") as f:
             return f.read()
@@ -1309,7 +1313,8 @@ def _run():
             results.append(BackendResult(backend=name, model=model, error=error))
         elif settings.json:
             results.append(parse_backend_output(
-                raw, name, model, derive_verdict=output_schema is not None,
+                raw, name, model,
+                derive_schema=None if output_schema is None else json.loads(output_schema),
             ))
         else:
             results.append(BackendResult(backend=name, model=model, raw=raw))

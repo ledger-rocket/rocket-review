@@ -76,20 +76,20 @@ def extract_json(text: str) -> dict | None:
 
 
 def parse_backend_output(
-    text: str, backend: str, model: str | None, *, derive_verdict: bool = False,
+    text: str, backend: str, model: str | None, *, derive_schema: dict | None = None,
 ) -> BackendResult:
     """Read one backend's JSON answer.
 
-    `derive_verdict` reads an answer to a caller's --schema-file, which states no verdict:
-    any finding ranked critical or high, or with a rank this module does not know, gives
-    needs_fixes, anything else approve. Its findings carry `body` for `why` (or `why`
-    itself), and "" and 0 for an unknown file and line.
+    `derive_schema` is a caller's --schema-file, whose answer states no verdict: any finding
+    ranked critical or high, or with a rank this module does not know, gives needs_fixes,
+    anything else approve. Its findings carry `body` for `why` (or `why` itself), and "" and
+    0 for an unknown file and line.
     """
+    if derive_schema is not None:
+        return _parse_derived(text, derive_schema, backend, model)
     obj = extract_json(text)
     if obj is None or not isinstance(obj.get("findings"), list):
         return BackendResult(backend=backend, model=model, raw=text, parse_error=True)
-    if derive_verdict:
-        return _parse_derived(obj, text, backend, model)
     verdict = str(obj.get("verdict", "")).lower()
     if verdict not in VERDICTS:
         # A review that never reached a verdict didn't actually conclude anything;
@@ -122,23 +122,66 @@ def parse_backend_output(
     )
 
 
-def _parse_derived(obj: dict, text: str, backend: str, model: str | None) -> BackendResult:
+def _single_answer(text: str) -> dict | None:
+    """The one JSON object an answer holds, or None when it holds none or several.
+
+    No stated verdict backs a derived one, so an answer that holds an example object beside
+    the real one, or wraps its object in an array, must not be read as whichever came first.
+    """
+    try:
+        whole = json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    else:
+        return whole if isinstance(whole, dict) else None
+    found: list[dict] = []
+    start, end = text.find("{"), text.rfind("}")
+    span = [text[start:end + 1]] if start != -1 and end > start else []
+    for candidate in [*re.findall(r"```(?:json)?\s*\n(.*?)```", text, re.DOTALL), *span]:
+        try:
+            obj = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(obj, dict) and obj not in found:
+            found.append(obj)
+    return found[0] if len(found) == 1 else None
+
+
+def _parse_derived(text: str, schema: dict, backend: str, model: str | None) -> BackendResult:
+    def unparsable() -> BackendResult:
+        return BackendResult(backend=backend, model=model, raw=text, parse_error=True)
+
+    obj = _single_answer(text)
+    # claude and opencode enforce no schema, so an answer missing what the caller's schema
+    # requires, or with a summary that is not text, is no review.
+    required = schema.get("required", [])
+    if (
+        obj is None
+        or not isinstance(obj.get("findings"), list)
+        or (isinstance(required, list) and any(k not in obj for k in required))
+        or not isinstance(obj.get("summary"), (str, type(None)))
+    ):
+        return unparsable()
     findings = []
     for f in obj["findings"]:
-        if not isinstance(f, dict) or "severity" not in f or "title" not in f:
-            return BackendResult(backend=backend, model=model, raw=text, parse_error=True)
-        file, line, why, fix = f.get("file"), f.get("line"), f.get("body", f.get("why")), f.get("fix")
+        if not isinstance(f, dict) or not isinstance(f.get("severity"), str) \
+                or not isinstance(f.get("title"), str):
+            return unparsable()
+        why = f.get("body")
+        if why is None:
+            why = f.get("why")
+        file, line, fix = f.get("file"), f.get("line"), f.get("fix")
         # A caller's schema can allow any type here, and the envelope promises text and an
         # integer line, so an answer that breaks that is unparsable rather than passed on.
         if any(v is not None and not isinstance(v, str) for v in (file, why, fix)) or (
             line is not None and type(line) is not int
         ):
-            return BackendResult(backend=backend, model=model, raw=text, parse_error=True)
+            return unparsable()
         findings.append(Finding(
-            severity=str(f["severity"]).lower(),
-            title=str(f["title"]),
+            severity=f["severity"].lower(),
+            title=f["title"],
             file=file or None,
-            line=line if line else None,
+            line=line if line is not None and line > 0 else None,
             why=why,
             fix=fix,
             backend=backend,
