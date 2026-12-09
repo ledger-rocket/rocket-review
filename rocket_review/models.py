@@ -141,34 +141,42 @@ def _refuse_constant(name: str) -> None:
 _STRICT = json.JSONDecoder(object_pairs_hook=_strict_pairs, parse_constant=_refuse_constant)
 
 
-def _single_answer(text: str) -> dict | None:
-    """The one JSON object an answer holds, or None when it holds none or several.
+def loads_strict(text: str) -> object:
+    """JSON as JSON defines it: a repeated key, NaN or Infinity raises ValueError."""
+    return _STRICT.decode(text)
 
-    No stated verdict backs a derived one, so an answer that holds an example object beside
-    the real one, fenced or not, must not be read as either. Every top-level object in the
-    text counts, and a value only Python's decoder accepts makes the whole answer unreadable.
+
+_OBJECT_OR_ARRAY = re.compile(r"\{|\[\s*\{")
+_JSON_OBJECT_START = re.compile(r'\{\s*"')
+
+
+def _single_answer(text: str) -> dict | None:
+    """The one answer object a reply holds, or None when it holds none or several.
+
+    No stated verdict backs a derived one, so a reply that holds an example object beside
+    the real one, fenced or not, must not be read as either. An object counts when it has a
+    `findings` key, so a `{}` in prose does not. An object that starts as JSON and does not
+    decode is a cut-off answer, and an array around an object is a wrapper: either makes the
+    reply unreadable, rather than leaving an example beside it to stand for the answer.
     """
-    try:
-        whole = _STRICT.decode(text.strip())
-    except _NotJson:
-        return None
-    except ValueError:
-        pass
-    else:
-        return whole if isinstance(whole, dict) else None
     found: list[dict] = []
-    i = text.find("{")
-    while i != -1:
+    pos = 0
+    while (match := _OBJECT_OR_ARRAY.search(text, pos)) is not None:
+        if match.group().startswith("["):
+            return None
+        i = match.start()
         try:
             obj, end = _STRICT.raw_decode(text, i)
         except _NotJson:
             return None
         except ValueError:
-            i = text.find("{", i + 1)
+            if _JSON_OBJECT_START.match(text, i):
+                return None
+            pos = i + 1
             continue
-        if obj not in found:
+        if "findings" in obj:
             found.append(obj)
-        i = text.find("{", end)
+        pos = end
     return found[0] if len(found) == 1 else None
 
 

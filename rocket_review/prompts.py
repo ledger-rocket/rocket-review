@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -305,6 +306,10 @@ def build_agent_prompt(job: ReviewJob, environment: str, *, enforces_schema: boo
     if not environment.strip():
         raise ValueError("build_agent_prompt needs the backend's sandbox description")
 
+    if job.instructions is not None:
+        # The agentic backends drop the file's outer whitespace, before rr's format section
+        # as well as at the end of the prompt.
+        job = replace(job, instructions=job.instructions.strip())
     parts = [review_instructions(job).strip()]
 
     if job.json_output and job.output_schema is not None and not enforces_schema:

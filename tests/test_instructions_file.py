@@ -9,6 +9,7 @@ ranks, as the CI parser does.
 import io
 import json
 import os
+import signal
 import sys
 import types
 from pathlib import Path
@@ -274,6 +275,11 @@ def test_a_null_body_falls_back_to_why():
     ' "line": 0, "pr_hook": "", "body": "b"}], "findings": []}',
     '{"summary": "s", "notes": NaN, "findings": []}',
     json.dumps({"summary": None, "findings": [], "notes": "n"}),
+    # An empty example, then a review cut off after a high finding.
+    '{"summary": "", "findings": [], "notes": ""}\n' + ci_reply("high")[:-30],
+    "```json\n[" + ci_reply() + "]\n```",
+    # Two copies: rr does not judge whether they agree.
+    ci_reply("low") + "\n" + ci_reply("low"),
     # Prose around an object that lacks what the schema requires.
     'I could not run git diff in this sandbox. {"findings": []}',
     json.dumps({"summary": {"text": "s"}, "findings": [], "notes": "n"}),
@@ -289,6 +295,13 @@ def test_an_answer_that_is_not_one_review_of_the_schema_is_a_parse_error(reply):
 def test_an_answer_with_an_integer_past_pythons_limit_is_a_parse_error():
     reply = '{"summary": "s", "notes": "n", "findings": [], "n": ' + "9" * 5000 + "}"
     assert parse_backend_output(reply, "claude", "m", derive_schema=DERIVE).parse_error
+
+
+def test_an_object_in_prose_that_cannot_be_an_answer_does_not_count():
+    reply = "The handler now returns {} on error.\n```json\n" + ci_reply("low") + "\n```"
+    result = parse_backend_output(reply, "claude", "m", derive_schema=DERIVE)
+    assert not result.parse_error
+    assert result.verdict == "approve"
 
 
 def test_one_fenced_answer_with_prose_around_it_parses():
@@ -440,15 +453,55 @@ def test_the_schema_file_reaches_codex_with_its_line_endings(monkeypatch, capsys
     assert b"review this pull request.\r\nAnswer" in sent["prompt"]
 
 
-def test_a_special_file_is_refused_before_it_is_opened(monkeypatch, capsys, tmp_path, files):
+def test_a_special_file_is_refused_before_it_is_read(monkeypatch, capsys, tmp_path, files):
     fifo = tmp_path / "prompt.fifo"
     os.mkfifo(fifo)
     monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: None)
-    code, _, err = _run(monkeypatch, capsys, [
-        "--fingerprint", "--mode", "diff", *_review_args(fifo, files[1]),
-    ])
+
+    def blocked(signum, frame):
+        raise AssertionError("rr blocked on the FIFO")
+
+    # A blocking open of a FIFO with no writer never returns, so the test bounds it.
+    previous = signal.signal(signal.SIGALRM, blocked)
+    signal.alarm(10)
+    try:
+        code, _, err = _run(monkeypatch, capsys, [
+            "--fingerprint", "--mode", "diff", *_review_args(fifo, files[1]),
+        ])
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
     assert code == 1
     assert "is not a regular file" in err
+
+
+def test_a_file_swapped_after_the_guard_judged_it_is_refused(monkeypatch, capsys, tmp_path,
+                                                            files):
+    other = tmp_path / "other.md"
+    other.write_text("not the file rr opened\n")
+    monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: None)
+    monkeypatch.setattr("rocket_review.cli.resolve_doc_path", lambda *a, **k: other)
+    code, _, err = _run(monkeypatch, capsys, [
+        "--fingerprint", "--mode", "diff", *_review_args(*files),
+    ])
+    assert code == 1
+    assert "changed while rr read it" in err
+
+
+def test_a_schema_with_a_repeated_key_is_refused(monkeypatch, capsys, tmp_path, files):
+    schema = tmp_path / "dup.json"
+    schema.write_text('{"required": ["summary", "notes"], "required": ["summary"]}')
+    code, _, err = _run(monkeypatch, capsys, [
+        "--fingerprint", "--mode", "diff", *_review_args(files[0], schema),
+    ])
+    assert code == 1
+    assert "is not JSON" in err
+
+
+@pytest.mark.parametrize("backend", [codex, claude, opencode])
+def test_trailing_whitespace_in_instructions_for_rrs_own_json_is_dropped(backend):
+    assert (backend.prompt(job(instructions=INSTRUCTIONS.rstrip() + "  \n\n"))
+            == backend.prompt(job(instructions=INSTRUCTIONS.rstrip())))
 
 
 def test_instructions_in_rrs_own_json_gate_on_the_stated_verdict(monkeypatch, capsys, files):
@@ -502,7 +555,7 @@ def test_a_schema_file_that_holds_rrs_own_schema_still_moves_the_fingerprint(
     plain = tmp_path / "plain.txt"
     plain.write_text(INSTRUCTIONS)
     with_format = tmp_path / "with-format.txt"
-    with_format.write_text(INSTRUCTIONS + "\n" + JSON_OUTPUT_ADDENDUM)
+    with_format.write_text(INSTRUCTIONS.strip() + "\n" + JSON_OUTPUT_ADDENDUM)
     schema = tmp_path / "rr-schema.json"
     schema.write_text(json.dumps(REVIEW_SCHEMA, sort_keys=True))
     assert codex.prompt(job(instructions=INSTRUCTIONS)) == codex.prompt(

@@ -323,9 +323,10 @@ def test_a_doc_symlinked_into_an_external_gitdir_is_still_metadata(tmp_path, mon
     assert "real standards" in collect_docs(["real.md"], None)
 
 
+@pytest.mark.parametrize("pointer", ["absolute", "relative"])
 @pytest.mark.parametrize("target", ["gitdir", "commondir"])
 def test_a_doc_symlinked_into_a_worktrees_git_directory_is_still_metadata(tmp_path, monkeypatch,
-                                                                         target):
+                                                                         target, pointer):
     # A linked worktree's .git is a file that names its git directory, and that directory's
     # commondir names the one that holds config. Neither path carries a .git component.
     common = tmp_path / "meta"
@@ -336,7 +337,8 @@ def test_a_doc_symlinked_into_a_worktrees_git_directory_is_still_metadata(tmp_pa
     (gitdir / "HEAD").write_text("ref: refs/heads/main\n")
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / ".git").write_text(f"gitdir: {gitdir}\n")
+    (repo / ".git").write_text(
+        f"gitdir: {gitdir if pointer == 'absolute' else '../meta/worktrees/wt'}\n")
     (repo / "cfg.md").symlink_to((common / "config") if target == "commondir" else (gitdir / "HEAD"))
     (repo / "real.md").write_text("real standards\n")
     monkeypatch.chdir(repo)

@@ -7,6 +7,7 @@ all, so it can be imported from anywhere, and `cli` and `config` take the rule f
 rather than carrying a second copy: one rule, one implementation.
 """
 
+import os
 import subprocess
 import sys
 from collections.abc import Iterable, Sequence
@@ -226,31 +227,45 @@ def is_repository_metadata(resolved: Path, base: Path) -> bool:
     root = find_git_root(base)
     if root is None:
         return False
-    return any(resolved == d or resolved.is_relative_to(d) for d in _metadata_dirs(root))
+    try:
+        # By identity, not spelling: on a case-insensitive volume `meta/config` and
+        # `Meta/config` are one file.
+        metadata = {_identity(d) for d in _metadata_dirs(root)} - {None}
+        return any(_identity(p) in metadata for p in [resolved, *resolved.parents])
+    except (OSError, ValueError):
+        # Metadata that cannot be located cannot be ruled out.
+        return True
+
+
+def _identity(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    return st.st_dev, st.st_ino
 
 
 def _metadata_dirs(root: Path) -> list[Path]:
-    """The checkout's git directory and, for a linked worktree, its common directory.
+    """The checkout's .git, the directory a .git file names, and each one's common directory.
 
-    A worktree's or a submodule's .git is a file that names the real directory
+    A linked worktree's or a submodule's .git is a file that names the real directory
     (`gitdir: <path>`), and that directory's `commondir` names the one that holds config.
-    Resolving the file itself would find neither.
+    The paths are read as git reads them: only the line ending is dropped.
     """
     dot_git = root / ".git"
-    try:
-        if not dot_git.is_file():
-            return [dot_git.resolve()]
-        pointer = dot_git.read_text(encoding="utf-8").strip()
-        if not pointer.startswith("gitdir:"):
-            return [dot_git.resolve()]
-        gitdir = (root / pointer.removeprefix("gitdir:").strip()).resolve()
-        dirs = [dot_git.resolve(), gitdir]
-        commondir = gitdir / "commondir"
-        if commondir.is_file():
-            dirs.append((gitdir / commondir.read_text(encoding="utf-8").strip()).resolve())
-        return dirs
-    except (OSError, ValueError):
-        return []
+    dirs = [dot_git]
+    if dot_git.is_file():
+        pointer = _git_path_record(dot_git)
+        if pointer.startswith("gitdir: "):
+            dirs.append(root / pointer.removeprefix("gitdir: "))
+    for d in list(dirs):
+        if (d / "commondir").is_file():
+            dirs.append(d / _git_path_record(d / "commondir"))
+    return dirs
+
+
+def _git_path_record(file: Path) -> str:
+    return os.fsdecode(file.read_bytes().rstrip(b"\r\n"))
 
 
 def resolve_doc_paths(

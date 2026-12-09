@@ -19,6 +19,7 @@ from rocket_review.backends import BACKENDS, available, base, missing_binary
 from rocket_review.backends.base import BackendError, ReviewJob
 from rocket_review.models import (
     BackendResult,
+    loads_strict,
     parse_backend_output,
     should_fail,
     to_envelope,
@@ -105,7 +106,9 @@ def read_schema(path: str | None) -> str | None:
         return None
     text = _read_named("--schema-file", path)
     try:
-        schema = json.loads(text, parse_constant=_refuse_constant)
+        # Strict: a repeated `required` would reach the prompt-only backends twice and rr's
+        # parser once, and NaN or Infinity is refused by codex's reader.
+        schema = loads_strict(text)
     except ValueError as e:
         print(f"Error: --schema-file {path} is not JSON: {e}", file=sys.stderr)
         sys.exit(1)
@@ -122,28 +125,30 @@ def read_schema(path: str | None) -> str | None:
     return text
 
 
-def _refuse_constant(name: str) -> None:
-    # NaN and Infinity are Python's extension, not JSON, and codex's strict reader refuses them.
-    raise ValueError(f"{name} is not a JSON value")
-
-
 def _read_named(flag: str, path: str) -> str:
     """The file's text with its line endings as written, so what rr sends and hashes is its bytes.
 
     The same .git guard as a --docs path the user names: a symlink into repository metadata
-    would put a credentialed remote URL into the prompt.
+    would put a credentialed remote URL into the prompt. The guard judges a path and the read
+    is of a descriptor, so the two are one file only when their identities match; a checkout
+    that swaps a symlink in between breaks that.
     """
-    resolved = resolve_doc_path(Path(path), user_named=True, base=Path.cwd())
-    if resolved is None:
-        print(f"Error: refusing {flag} {path!r} — {NAMED_DOC_RULE}.", file=sys.stderr)
-        sys.exit(1)
     try:
         # Non-blocking, and checked on the open descriptor: a FIFO or a device would
         # otherwise block before any backend timeout starts.
-        fd = os.open(resolved, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
         with open(fd, encoding="utf-8", newline="") as f:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
+            resolved = resolve_doc_path(Path(path), user_named=True, base=Path.cwd())
+            if resolved is None:
+                print(f"Error: refusing {flag} {path!r} — {NAMED_DOC_RULE}.", file=sys.stderr)
+                sys.exit(1)
+            opened = os.fstat(fd)
+            if not stat.S_ISREG(opened.st_mode):
                 print(f"Error: {flag} {path} is not a regular file.", file=sys.stderr)
+                sys.exit(1)
+            judged = resolved.stat()
+            if (opened.st_dev, opened.st_ino) != (judged.st_dev, judged.st_ino):
+                print(f"Error: {flag} {path} changed while rr read it.", file=sys.stderr)
                 sys.exit(1)
             return f.read()
     except (OSError, UnicodeDecodeError) as e:

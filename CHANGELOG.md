@@ -13,6 +13,12 @@
   files, so a changed byte in what rr sends moves the fingerprint. The agentic backends drop
   the leading and trailing whitespace of the instructions.
 
+- The repository-metadata guard on `--docs`, `--llms`, discovered docs and the two new files
+  reads a `.git` file's `gitdir:` pointer and each git directory's `commondir`, and compares
+  by file identity. A symlink into a linked worktree's git directory or its common
+  directory, which holds `config`, is refused. A checkout whose metadata rr cannot locate
+  refuses the path.
+
 - rr stops its backends on SIGTERM, as it does on Ctrl-C. The backends run in sessions of
   their own, so before this a `kill`, `timeout` or process supervisor ended rr and left
   codex, claude or opencode running, and billing, until their own timeout. The first
