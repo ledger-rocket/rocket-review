@@ -428,7 +428,6 @@ def test_the_schema_file_needs_json_and_an_instructions_file(monkeypatch, capsys
     (INSTRUCTIONS, '{"properties": {"issues": {}}}', "must define them"),
     (INSTRUCTIONS, '{"properties": {"findings": {"items": {"properties": {"title": {}}}}}}',
      "must define them"),
-    (INSTRUCTIONS, "[" * 100000 + "]" * 100000, "is not JSON"),
     (INSTRUCTIONS, '{"properties": {"findings": {"items": {"$ref": "#/$defs/missing"}}}}',
      "must define them"),
     (INSTRUCTIONS, '{"$ref": "#/$defs/missing"}', "must define them"),
@@ -581,6 +580,21 @@ def test_a_schema_that_defines_findings_by_reference_is_accepted(monkeypatch, ca
         "--fingerprint", "--mode", "diff", *_review_args(files[0], path),
     ])
     assert code == 0, err
+
+
+def test_a_schema_nested_past_the_decoders_depth_is_refused(monkeypatch, capsys, tmp_path,
+                                                            files):
+    # The depth that raises RecursionError depends on the stack, so the decoder is made to
+    # raise it rather than handed a depth that may decode on another machine.
+    def too_deep(text):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    monkeypatch.setattr("rocket_review.cli.loads_strict", too_deep)
+    code, _, err = _run(monkeypatch, capsys, [
+        "--fingerprint", "--mode", "diff", *_review_args(*files),
+    ])
+    assert code == 1
+    assert "is not JSON" in err
 
 
 def test_a_schema_whose_root_is_a_reference_is_accepted(monkeypatch, capsys, tmp_path, files):
