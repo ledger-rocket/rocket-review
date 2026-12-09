@@ -134,7 +134,8 @@ def read_schema(path: str | None) -> str | None:
                 node = node.get(key) if isinstance(node, dict) else None
         return node
 
-    props = local(schema.get("properties"))
+    root = local(schema)
+    props = local(root.get("properties")) if isinstance(root, dict) else None
     findings = local(props.get("findings")) if isinstance(props, dict) else None
     items = local(findings.get("items")) if isinstance(findings, dict) else None
     item_props = local(items.get("properties")) if isinstance(items, dict) else None

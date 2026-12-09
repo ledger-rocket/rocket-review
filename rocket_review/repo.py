@@ -244,8 +244,10 @@ def is_repository_metadata(resolved: Path, base: Path) -> bool:
             if identity in metadata:
                 return True
         return False
-    except (OSError, ValueError):
-        # Metadata that cannot be located cannot be ruled out.
+    except (OSError, ValueError) as e:
+        # Metadata that cannot be located cannot be ruled out. The refusal names .git, so
+        # this says what is wrong with it.
+        print(f"rr: cannot locate the git directories of {root}: {e}", file=sys.stderr)
         return True
 
 
@@ -270,11 +272,18 @@ def _metadata_dirs(root: Path) -> list[Path]:
         pointer = _git_path_record(dot_git)
         if not pointer.startswith("gitdir: "):
             raise ValueError(f"{dot_git} is not a gitdir pointer")
-        dirs.append(root / pointer.removeprefix("gitdir: "))
+        dirs.append(root / _nonempty(pointer.removeprefix("gitdir: "), dot_git))
     for d in list(dirs):
         if (d / "commondir").is_file():
-            dirs.append(d / _git_path_record(d / "commondir"))
+            dirs.append(d / _nonempty(_git_path_record(d / "commondir"), d / "commondir"))
     return dirs
+
+
+def _nonempty(record: str, file: Path) -> str:
+    # An empty record would join to the directory it sits in and protect nothing new.
+    if not record:
+        raise ValueError(f"{file} names no path")
+    return record
 
 
 def _git_path_record(file: Path) -> str:

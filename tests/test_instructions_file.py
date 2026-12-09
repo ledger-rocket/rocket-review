@@ -117,9 +117,11 @@ def test_a_backend_that_cannot_enforce_the_schema_reads_it_last_before_the_chang
     prompt = backend.prompt(job(instructions=INSTRUCTIONS, output_schema=CI_SCHEMA,
                                 extra="EXTRA-9d1c"))
     assert CI_SCHEMA.strip() in prompt
+    prompt = backend.prompt(job(instructions=INSTRUCTIONS, output_schema=CI_SCHEMA,
+                                extra="EXTRA-9d1c", docs_content="STANDARDS-77ab"))
     assert (prompt.index("CI-PROMPT-4f2a") < prompt.index("EXTRA-9d1c")
-            < prompt.index(_REVIEW_EVIDENCE_RULE) < prompt.index('"pr_hook"')
-            < prompt.index("diff --git a b"))
+            < prompt.index(_REVIEW_EVIDENCE_RULE) < prompt.index("STANDARDS-77ab")
+            < prompt.index('"pr_hook"') < prompt.index("diff --git a b"))
 
 
 @pytest.mark.parametrize("backend", [codex, claude, opencode, api])
@@ -296,8 +298,8 @@ def test_a_null_body_falls_back_to_why():
         {"severity": "low", "title": "t", "file": "", "line": 7.5, "pr_hook": "", "body": "b"}]}),
     # Nesting past the decoder's depth limit raises RecursionError, not ValueError.
     '{"findings": ' + "[" * 100000 + "]" * 100000 + "}",
-    # Prose around an object that lacks what the schema requires.
-    'I could not run git diff in this sandbox. {"findings": []}',
+    # An answer without a key the schema requires.
+    json.dumps({k: v for k, v in json.loads(ci_reply()).items() if k != "notes"}),
     json.dumps({"summary": {"text": "s"}, "findings": [], "notes": "n"}),
     json.dumps({"summary": "s", "notes": "n", "findings": [
         {"severity": "low", "title": ["t"], "file": "", "line": 0, "pr_hook": "", "body": "b"}]}),
@@ -317,6 +319,14 @@ def test_a_fence_quoted_in_a_finding_does_not_end_the_answers_block():
     answer = json.loads(ci_reply("high"))
     answer["findings"][0]["body"] = "Use this:\n```py\nx = 1\n```\n"
     reply = "Review:\n```json\n" + json.dumps(answer) + "\n```\n"
+    result = parse_backend_output(reply, "claude", "m", derive_schema=DERIVE)
+    assert result.verdict == "needs_fixes"
+
+
+@pytest.mark.parametrize("fence", ["```", "````", "  ```"])
+@pytest.mark.parametrize("eol", ["\n", "\r\n"])
+def test_a_markdown_fence_of_any_valid_form_holds_the_answer(fence, eol):
+    reply = eol.join(["Review:", fence + "json", ci_reply("high"), fence, ""])
     result = parse_backend_output(reply, "claude", "m", derive_schema=DERIVE)
     assert result.verdict == "needs_fixes"
 
@@ -421,6 +431,7 @@ def test_the_schema_file_needs_json_and_an_instructions_file(monkeypatch, capsys
     (INSTRUCTIONS, "[" * 100000 + "]" * 100000, "is not JSON"),
     (INSTRUCTIONS, '{"properties": {"findings": {"items": {"$ref": "#/$defs/missing"}}}}',
      "must define them"),
+    (INSTRUCTIONS, '{"$ref": "#/$defs/missing"}', "must define them"),
 ])
 def test_an_unusable_file_is_refused(monkeypatch, capsys, tmp_path, instructions, schema,
                                      message):
@@ -565,6 +576,17 @@ def test_a_schema_that_defines_findings_by_reference_is_accepted(monkeypatch, ca
     schema["properties"]["findings"]["items"] = {"$ref": "#/$defs/finding"}
     path = tmp_path / "ref.json"
     path.write_text(json.dumps(schema))
+    monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: None)
+    code, _, err = _run(monkeypatch, capsys, [
+        "--fingerprint", "--mode", "diff", *_review_args(files[0], path),
+    ])
+    assert code == 0, err
+
+
+def test_a_schema_whose_root_is_a_reference_is_accepted(monkeypatch, capsys, tmp_path, files):
+    path = tmp_path / "root-ref.json"
+    path.write_text(json.dumps({"$ref": "#/$defs/review",
+                                "$defs": {"review": json.loads(CI_SCHEMA)}}))
     monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: None)
     code, _, err = _run(monkeypatch, capsys, [
         "--fingerprint", "--mode", "diff", *_review_args(files[0], path),

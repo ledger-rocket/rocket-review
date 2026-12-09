@@ -347,9 +347,10 @@ def test_a_doc_symlinked_into_a_worktrees_git_directory_is_still_metadata(tmp_pa
     assert "real standards" in collect_docs(["real.md"], None)
 
 
-@pytest.mark.parametrize("pointer", ["not a pointer\n", "gitdir: missing\n", "gitdir: real.md\n"])
+@pytest.mark.parametrize("pointer", ["not a pointer\n", "gitdir: missing\n", "gitdir: real.md\n",
+                                     "gitdir: \n"])
 def test_a_checkout_whose_git_dir_cannot_be_located_refuses_its_docs(tmp_path, monkeypatch,
-                                                                    pointer):
+                                                                    capsys, pointer):
     repo = tmp_path / "repo"
     repo.mkdir()
     (repo / ".git").write_text(pointer)
@@ -357,6 +358,7 @@ def test_a_checkout_whose_git_dir_cannot_be_located_refuses_its_docs(tmp_path, m
     monkeypatch.chdir(repo)
     with pytest.raises(SystemExit):
         collect_docs(["real.md"], None)
+    assert "cannot locate the git directories" in capsys.readouterr().err
 
 
 def test_discovery_reads_a_symlinked_doc_from_where_it_really_is(tmp_path, monkeypatch):

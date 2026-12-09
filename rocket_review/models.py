@@ -148,7 +148,10 @@ def loads_strict(text: str) -> object:
 
 # Fences on lines of their own: a JSON string holds no raw newline, so a fence quoted in a
 # finding's text cannot end the block.
-_FENCE = re.compile(r"^```[^\n]*\n(.*?)\n```[ \t]*$", re.DOTALL | re.MULTILINE)
+# Markdown's own fence: up to three spaces of indent, three or more backticks, closed by as
+# many on a line of their own.
+_FENCE = re.compile(r"^ {0,3}(`{3,})[^\n]*\r?\n(.*?)\r?\n {0,3}\1[ \t]*\r?$",
+                    re.DOTALL | re.MULTILINE)
 
 
 def _single_answer(text: str) -> dict | None:
@@ -162,7 +165,7 @@ def _single_answer(text: str) -> dict | None:
     try:
         obj = _STRICT.decode(text)
     except (ValueError, RecursionError):
-        blocks = _FENCE.findall(text)
+        blocks = [body for _, body in _FENCE.findall(text)]
         outside = _FENCE.sub("", text)
         if len(blocks) != 1 or any(mark in outside for mark in ("{", "}", "```")):
             return None
