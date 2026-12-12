@@ -318,16 +318,15 @@ def test_empty_effort_is_refused_before_any_backend_runs(monkeypatch, tmp_path, 
     assert jobs == {}
 
 
-@pytest.mark.parametrize("argv,expected", [
-    (["--effort=", "--help"], "usage: rr"),
-    (["--effort=", "--version"], "rr 9.8.7\n"),
-])
-def test_an_empty_effort_leaves_help_and_version_alone(monkeypatch, capsys, argv, expected):
+@pytest.mark.parametrize("info", ["--help", "--version"])
+def test_an_empty_effort_leaves_help_and_version_alone(monkeypatch, capsys, info):
     # A wrapper can put review flags before the caller's own; --help and --version still
-    # answer, as they do after any other flag.
-    monkeypatch.setattr("rocket_review.cli.version", lambda distribution: "9.8.7")
-    assert run_cli(monkeypatch, argv) == 0
-    assert expected in capsys.readouterr().out
+    # answer, exactly as they do alone. Compared with the plain run, not with a fixed
+    # text, because argparse colours its help when the environment asks for colour.
+    assert run_cli(monkeypatch, [info]) == 0
+    alone = capsys.readouterr()
+    assert run_cli(monkeypatch, ["--effort=", info]) == 0
+    assert capsys.readouterr() == alone
 
 
 def test_empty_effort_is_refused_before_the_config_is_read(monkeypatch, capsys):
