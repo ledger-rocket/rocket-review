@@ -739,15 +739,26 @@ def positive_int(value: str) -> int:
 
 
 def parse_backend_arg(value: str, single_model: str | None) -> list[tuple[str, str | None]]:
+    # An empty model is refused, not read as "no model": [models] would fill it in, and a
+    # caller that built `--model "$M"` from an unset variable would get a review from a
+    # model it never named, with no message.
+    if single_model is not None and not single_model.strip():
+        print("Error: --model is empty; name a model, or leave out --model to use the "
+              "default.", file=sys.stderr)
+        sys.exit(1)
     specs: list[tuple[str, str | None]] = []
     for item in value.split(","):
-        name, _, model = item.strip().partition(":")
+        name, colon, model = item.strip().partition(":")
         if name not in BACKENDS:
             print(f"Error: unknown backend '{name}'. Available: {', '.join(BACKENDS)}.",
                   file=sys.stderr)
             sys.exit(1)
         if any(existing == name for existing, _ in specs):
             print(f"Error: backend '{name}' listed twice.", file=sys.stderr)
+            sys.exit(1)
+        if colon and not model.strip():
+            print(f"Error: backend '{name}' has ':' but no model after it; name a model, or "
+                  "drop the ':' to use the default.", file=sys.stderr)
             sys.exit(1)
         specs.append((name, model or None))
     if single_model:

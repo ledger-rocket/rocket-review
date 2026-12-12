@@ -122,6 +122,23 @@ def test_backend_arg_duplicate_errors():
         parse_backend_arg("codex,codex", None)
 
 
+@pytest.mark.parametrize("value,single_model,expected", [
+    ("claude", "", "--model is empty"),
+    ("claude", "   ", "--model is empty"),
+    ("codex,claude", "", "--model is empty"),  # not the multiple-backends error
+    ("codex:", None, "backend 'codex' has ':' but no model after it"),
+    ("codex:  ", None, "backend 'codex' has ':' but no model after it"),
+    ("claude,codex: ", None, "backend 'codex' has ':' but no model after it"),
+])
+def test_backend_arg_refuses_an_empty_model(capsys, value, single_model, expected):
+    # An empty model is a caller's mistake (`--model "$M"` with M unset), not a request for
+    # the configured default; reading it as "no model" would run a model nobody asked for.
+    with pytest.raises(SystemExit) as e:
+        parse_backend_arg(value, single_model)
+    assert e.value.code == 1
+    assert expected in capsys.readouterr().err
+
+
 # --- per-mode default backends -------------------------------------------------------
 
 # The exact line users see; asserted verbatim so a silent reword can't hide the fallback.
@@ -232,6 +249,46 @@ def test_model_flag_applies_to_the_mode_default(monkeypatch, tmp_path):
     assert run_main(monkeypatch, ["--diff", "--model", "claude-opus-4-8"]) == 0
     assert jobs["claude"].model == "claude-opus-4-8"
     assert "codex" not in jobs
+
+
+EMPTY_MODEL_USER_CONFIG = '[models]\ncodex = "codex-from-config"\nclaude = "claude-from-config"\n'
+
+
+@pytest.mark.parametrize("argv,expected", [
+    (["--model", ""], "--model is empty"),
+    (["--model=   "], "--model is empty"),
+    (["--backend", "claude", "--model", ""], "--model is empty"),
+    (["--backend", "codex:"], "backend 'codex' has ':' but no model after it"),
+    (["--backend", "claude,codex: "], "backend 'codex' has ':' but no model after it"),
+])
+def test_empty_model_is_refused_before_any_backend_runs(
+    monkeypatch, tmp_path, capsys, argv, expected
+):
+    # The [models] pin gives an empty model a default to fall through to; the refusal has to
+    # come first, so no job reaches a backend.
+    write_user_config(tmp_path, EMPTY_MODEL_USER_CONFIG)
+    jobs = _capture_jobs(monkeypatch, "codex", "claude")
+    monkeypatch.setattr("rocket_review.cli.ensure_diff_exists", lambda staged: None)
+    _installed(monkeypatch, "codex", "claude")
+    assert run_cli(monkeypatch, ["--diff", *argv]) == 1
+    assert expected in capsys.readouterr().err
+    assert jobs == {}
+
+
+@pytest.mark.parametrize("argv,backend,model", [
+    ([], "claude", "claude-from-config"),
+    (["--backend", "codex"], "codex", "codex-from-config"),
+])
+def test_omitted_model_still_takes_the_configured_default(
+    monkeypatch, tmp_path, argv, backend, model
+):
+    write_user_config(tmp_path, EMPTY_MODEL_USER_CONFIG)
+    jobs = _capture_jobs(monkeypatch, "codex", "claude")
+    monkeypatch.setattr("rocket_review.cli.ensure_diff_exists", lambda staged: None)
+    _installed(monkeypatch, "codex", "claude")
+    assert run_main(monkeypatch, ["--diff", *argv]) == 0
+    assert list(jobs) == [backend]
+    assert jobs[backend].model == model
 
 
 def test_api_alias_conflicts_with_an_explicit_backend(monkeypatch, tmp_path, capsys):

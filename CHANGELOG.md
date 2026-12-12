@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- rr refuses an empty or whitespace-only model and exits 1 before any backend runs, for
+  `--model` and for a `--backend` item with nothing after its `:` (such as `codex:`).
+  `--model ""` and `codex:` used to read as "no model", so the `[models]` pin, or the CLI's
+  own default, ran in place of the model the caller meant, with no message. Leaving out
+  `--model`, or writing a backend with no `:`, still takes the default.
+
 ## 0.7.0
 
 - New `--instructions-file PATH` and `--schema-file PATH`. The first replaces the built-in
