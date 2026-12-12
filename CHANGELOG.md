@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 - rr refuses an empty or whitespace-only model and exits 1 before any backend runs, for
   `--model` and for a `--backend` item with nothing after its `:` (such as `codex:`).
