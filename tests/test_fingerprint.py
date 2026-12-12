@@ -160,13 +160,20 @@ def test_an_unpinned_model_is_reported_as_unpinned(monkeypatch, capsys):
     assert doc["pinned"] is False
 
 
-@pytest.mark.parametrize("effort", [[], ["--effort", ""]])
-def test_an_unset_effort_is_reported_as_unpinned(monkeypatch, capsys, effort):
-    # With no effort — or an empty one, which every backend drops — rr passes none, and
-    # each CLI applies a default of its own.
-    doc = fp(monkeypatch, capsys, ["--fingerprint", "--mode", "diff", *effort,
-                                   "--backend", "codex:m"])
+def test_an_unset_effort_is_reported_as_unpinned(monkeypatch, capsys):
+    # With no effort rr passes none, and each CLI applies a default of its own.
+    doc = fp(monkeypatch, capsys, ["--fingerprint", "--mode", "diff", "--backend", "codex:m"])
     assert doc["pinned"] is False
+
+
+@pytest.mark.parametrize("effort", [["--effort", ""], ["--effort=  "]])
+def test_refuses_an_empty_effort(monkeypatch, capsys, effort):
+    # A review refuses it, so there is no reviewer to fingerprint.
+    code, doc, err = run(monkeypatch, capsys, ["--fingerprint", "--mode", "diff", *effort,
+                                               "--backend", "codex:m"])
+    assert code == 1
+    assert doc is None
+    assert "--effort is empty" in err
 
 
 def test_api_without_the_sdk_is_unpinned(monkeypatch, capsys):
@@ -376,6 +383,22 @@ def test_moves_with_the_standards_doc_content(monkeypatch, capsys):
     Path("llms.txt").write_text("rule two\n")
     after = fp(monkeypatch, capsys, BASE_ARGS + ["--docs", "llms.txt"])["fingerprint"]
     assert before != after
+
+
+def test_no_docs_moves_with_the_config_docs_it_drops(monkeypatch, capsys, tmp_path):
+    user = tmp_path / "config-home" / "rocket-review" / "config.toml"
+    user.parent.mkdir(parents=True)
+    (user.parent / "standards.md").write_text("rule\n")
+    user.write_text('docs = ["standards.md"]\n')
+    with_docs = fp(monkeypatch, capsys)
+    without = fp(monkeypatch, capsys, BASE_ARGS + ["--no-docs"])
+    assert with_docs["docs_sha256"] is not None
+    assert without["docs_sha256"] is None
+    assert without["fingerprint"] != with_docs["fingerprint"]
+    # The reviewer --no-docs gives is the one a config with no docs gives, so a receipt
+    # minted either way is reused by the other.
+    user.write_text("")
+    assert fp(monkeypatch, capsys)["fingerprint"] == without["fingerprint"]
 
 
 def test_moves_with_a_config_file_setting(monkeypatch, capsys, tmp_path):

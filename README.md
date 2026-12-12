@@ -229,6 +229,8 @@ rr --diff --effort high                        # more reasoning effort (per-back
 - `--effort` sets reasoning effort, and the accepted values differ by backend: codex and
   api take `minimal|low|medium|high`, claude takes `low|medium|high|xhigh|max`. An
   unsupported value fails loudly at the backend rather than being silently ignored.
+- An empty or whitespace-only `--effort` (`--effort ""`, `--effort=`) exits 1 before any
+  backend runs. Leave out `--effort` to use the configured effort or the backend's own.
 - opencode has no effort flag at all, so `--effort` errors if opencode is among the
   selected backends.
 - Heavy `--effort high` reviews — especially on reasoning models — can outrun the default
@@ -375,7 +377,7 @@ the reviewed content plus this value and reuse it only when neither moved.
   itself.
 - **`pinned`** is `false` when a choice is left to a default the fingerprint cannot see: a
   backend with no model pin (codex, claude or opencode run their CLI's own default); no
-  `effort` or an empty one (each CLI applies its own — so an `opencode` backend, which
+  `effort` (each CLI applies its own — so an `opencode` backend, which
   takes no `--effort`, is never pinned); a model name ending in `-latest`; a CLI that does
   not answer `--version`; a claude model given as one of Claude Code's aliases (`default`,
   `opus`, `sonnet`, ...) rather than a `claude-*` id; a bare OpenAI family name (`gpt-5.6`,
@@ -447,6 +449,7 @@ Point the reviewer at your project's standards docs — it flags deviations from
 ```bash
 rr src/auth.py --docs                     # auto-discovers llms.txt / AGENTS.md / CLAUDE.md
 rr src/auth.py --docs docs/standards.md docs/smells.md
+rr --diff --no-docs                       # no docs from a config file on this run
 ```
 
 Relative markdown links inside the docs are followed one level, so an index file
@@ -463,6 +466,12 @@ on that point:
   reads what you name.
 - `docs = true` in a [config file](#config-file) — a standing preference rather than a
   request, so it stays **silent** when a project has no standards doc.
+
+On one run, `--docs` replaces a config file's `docs` and `--llms` adds to them.
+`--no-docs` drops a config file's `docs` (project or user) for that run and keeps every
+other config setting, where `--no-config` drops them all. The docs you name with `--docs`
+or `--llms` still apply. Use it when the caller sends its own docs and instructions, and a
+config's docs must not join them.
 
 Inside a git repository, an auto-discovered doc and every link followed out of any doc
 must be a file the repository tracks — the repo, not you, chose those, and a standards
@@ -522,10 +531,11 @@ Anything else is an error, named rather than ignored: an unknown key or mode, a 
 TOML (reported with the file and the parse position). Config is validated before any git,
 `gh`, or backend work starts.
 
-`--no-config` ignores both files. It is also the way out of a `json = true`,
-`full = true`, or `docs` you don't want on this run: `rr` has no `--no-json`-style
+`--no-config` ignores both files. It is also the way out of a `json = true` or
+`full = true` you don't want on this run: `rr` has no `--no-json`-style
 inverse flags, so a lower layer can only be turned off by a higher config file
-(`json = false` in the project file) or by `--no-config`. Flags always win where they
+(`json = false` in the project file) or by `--no-config`. A `docs` you don't want has
+one: `--no-docs` drops it and keeps the rest of the config. Flags always win where they
 can say anything at all.
 
 **In a gated CI job, pass `--no-config` (or at least an explicit `--backend`).** The

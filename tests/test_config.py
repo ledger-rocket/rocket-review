@@ -375,6 +375,7 @@ def test_unreadable_file_names_itself(tmp_path):
     ("timeout = true", "timeout must be a positive integer, got True"),
     ("timeout = 1.5", "timeout must be a positive integer, got 1.5"),
     ("effort = 3", "effort must be a non-empty string, got 3"),
+    ("effort = ''", "effort must be a non-empty string, got ''"),
     ("effort = '  '", "effort must be a non-empty string"),
     ("fail_on = 'huge'", "fail_on must be one of critical, high, medium, low, got 'huge'"),
     ("fail_on = true", "fail_on must be one of critical, high, medium, low, got True"),
@@ -1043,6 +1044,82 @@ def test_config_docs_and_the_llms_alias_combine(monkeypatch, tmp_path):
     # bare --llms route stayed outside the gate.
     track(run_from, "standards.md", "llms.txt")
     monkeypatch.chdir(run_from)
+    jobs = fake_backends(monkeypatch)
+    assert run_main(monkeypatch, ["--diff", "--llms"]) == 0
+    docs = jobs["claude"].docs_content
+    assert "prefer small diffs" in docs
+    assert "no bare excepts" in docs
+
+
+def repo_with_config_docs(tmp_path: Path, where: str) -> Path:
+    """A repo whose project or user config sets an effort and names standards.md.
+
+    The repo also carries llms.txt and holds an untracked caller.md, the two docs a caller
+    can name on the command line.
+    """
+    body = "effort = 'high'\ndocs = ['standards.md']\n"
+    if where == "project":
+        run_from = make_repo(tmp_path, body)
+        (run_from / "standards.md").write_text("standards: prefer small diffs\n")
+        track(run_from, "standards.md")
+    else:
+        run_from = make_repo(tmp_path)
+        user = write_user_config(body)
+        (user.parent / "standards.md").write_text("standards: prefer small diffs\n")
+    (run_from / "llms.txt").write_text("llms: no bare excepts\n")
+    track(run_from, "llms.txt")
+    (run_from / "caller.md").write_text("caller: check the locking\n")
+    return run_from
+
+
+@pytest.mark.parametrize("where", ["project", "user"])
+def test_no_docs_drops_the_config_docs_and_keeps_the_rest_of_the_config(
+    monkeypatch, tmp_path, where
+):
+    # --no-config would drop the docs too, and every other setting with them.
+    monkeypatch.chdir(repo_with_config_docs(tmp_path, where))
+    jobs = fake_backends(monkeypatch)
+    assert run_main(monkeypatch, ["--diff", "--no-docs"]) == 0
+    assert jobs["claude"].docs_content is None
+    assert jobs["claude"].effort == "high"
+
+
+@pytest.mark.parametrize("where", ["project", "user"])
+def test_no_docs_drops_a_config_docs_true_too(monkeypatch, tmp_path, where):
+    # `docs = true` is discovery, which collect_docs reaches by another branch than a list.
+    run_from = make_repo(tmp_path, "docs = true\n" if where == "project" else None)
+    if where == "user":
+        write_user_config("docs = true\n")
+    (run_from / "AGENTS.md").write_text("agents: no bare excepts\n")
+    track(run_from, "AGENTS.md")
+    monkeypatch.chdir(run_from)
+    jobs = fake_backends(monkeypatch)
+    assert run_main(monkeypatch, ["--diff"]) == 0
+    assert "no bare excepts" in jobs["claude"].docs_content
+    assert run_main(monkeypatch, ["--diff", "--no-docs"]) == 0
+    assert jobs["claude"].docs_content is None
+
+
+@pytest.mark.parametrize("where", ["project", "user"])
+@pytest.mark.parametrize("argv,expected", [
+    (["--llms"], "no bare excepts"),
+    (["--docs"], "no bare excepts"),  # bare: discovery, an empty list rather than none
+    (["--docs", "caller.md"], "check the locking"),
+])
+def test_no_docs_keeps_the_docs_named_on_the_command_line(
+    monkeypatch, tmp_path, where, argv, expected
+):
+    monkeypatch.chdir(repo_with_config_docs(tmp_path, where))
+    jobs = fake_backends(monkeypatch)
+    assert run_main(monkeypatch, ["--diff", "--no-docs", *argv]) == 0
+    docs = jobs["claude"].docs_content
+    assert expected in docs
+    assert "prefer small diffs" not in docs
+
+
+@pytest.mark.parametrize("where", ["project", "user"])
+def test_without_no_docs_the_config_docs_still_apply(monkeypatch, tmp_path, where):
+    monkeypatch.chdir(repo_with_config_docs(tmp_path, where))
     jobs = fake_backends(monkeypatch)
     assert run_main(monkeypatch, ["--diff", "--llms"]) == 0
     docs = jobs["claude"].docs_content

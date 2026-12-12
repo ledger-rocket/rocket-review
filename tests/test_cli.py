@@ -291,6 +291,40 @@ def test_omitted_model_still_takes_the_configured_default(
     assert jobs[backend].model == model
 
 
+EMPTY_EFFORT_ERROR = (
+    "Error: --effort is empty; name a level, or leave out --effort to use the default.\n"
+)
+
+
+@pytest.mark.parametrize("argv", [
+    ["--effort", ""],
+    ["--effort="],
+    ["--effort", "   "],
+    ["--backend", "codex", "--effort", ""],
+    ["--backend", "codex,claude", "--effort=  "],
+])
+def test_empty_effort_is_refused_before_any_backend_runs(monkeypatch, tmp_path, capsys, argv):
+    # An empty --effort outranks the configured one, and every backend then drops it: the
+    # review would run at the backend's own level, which nobody named.
+    write_user_config(tmp_path, 'effort = "high"\n')
+    jobs = _capture_jobs(monkeypatch, "codex", "claude")
+    monkeypatch.setattr("rocket_review.cli.ensure_diff_exists", lambda staged: None)
+    _installed(monkeypatch, "codex", "claude")
+    assert run_cli(monkeypatch, ["--diff", *argv]) == 1
+    assert capsys.readouterr().err == EMPTY_EFFORT_ERROR
+    assert jobs == {}
+
+
+@pytest.mark.parametrize("argv,effort", [([], "high"), (["--effort", "low"], "low")])
+def test_omitted_effort_still_takes_the_configured_effort(monkeypatch, tmp_path, argv, effort):
+    write_user_config(tmp_path, 'effort = "high"\n')
+    jobs = _capture_jobs(monkeypatch, "codex")
+    monkeypatch.setattr("rocket_review.cli.ensure_diff_exists", lambda staged: None)
+    _installed(monkeypatch, "codex")
+    assert run_main(monkeypatch, ["--diff", "--backend", "codex", *argv]) == 0
+    assert jobs["codex"].effort == effort
+
+
 def test_api_alias_conflicts_with_an_explicit_backend(monkeypatch, tmp_path, capsys):
     # --api is shorthand for one backend, so pairing it with any explicit --backend is a
     # contradiction and is refused — including --backend codex, which neither wins nor is

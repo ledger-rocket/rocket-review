@@ -1037,6 +1037,11 @@ def _run():
              "you name, exactly as --docs does.",
     )
     parser.add_argument(
+        "--no-docs", action="store_true",
+        help="Use no docs from a config file's docs key for this run; every other config "
+             "setting still applies, and so do --docs and --llms.",
+    )
+    parser.add_argument(
         "--api",
         action="store_true",
         help="Alias for --backend api: OpenAI API directly, no project navigation "
@@ -1069,11 +1074,23 @@ def _run():
 
     args = parser.parse_args()
 
+    # An empty effort is refused, not read as "no effort": it outranks a configured effort
+    # and every backend then drops it, so a caller that built `--effort "$E"` from an unset
+    # variable would get a review at a level it never named, with no message.
+    if args.effort is not None and not args.effort.strip():
+        print("Error: --effort is empty; name a level, or leave out --effort to use the "
+              "default.", file=sys.stderr)
+        sys.exit(1)
+
     # Settled before anything else runs: a bad config must fail before any git, gh, or
     # backend work, and every check below judges the effective value, not just the flag.
     try:
         layers = config.load(no_config=args.no_config, cwd=Path.cwd())
         cli_values = {key: getattr(args, key) for key in config.FLAG_KEYS}
+        if args.no_docs and args.docs is None:
+            # The flag form of `docs = false`, so it outranks every file. --docs is this
+            # run's own list and outranks the files already; --llms is not a config key.
+            cli_values["docs"] = False
         if args.exec_command is not None:
             cli_values["exec_commands"] = config.exec_patterns("--exec-command", args.exec_command)
         settings = config.resolve(cli_values, layers)
