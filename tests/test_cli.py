@@ -301,6 +301,7 @@ EMPTY_MODEL_ERROR = (
     ["--model=", "--model", "claude-m1"],
     ["--model", "claude-m1", "--model="],
     ["--backend", "claude", "--model", "  ", "--model", "claude-m1"],
+    ["--model=claude-m1", "--model=", "--model=claude-m2"],
 ])
 def test_an_empty_model_is_refused_beside_another_model(monkeypatch, tmp_path, capsys, argv):
     write_user_config(tmp_path, EMPTY_MODEL_USER_CONFIG)
@@ -322,16 +323,15 @@ def test_a_repeated_model_takes_the_last_one(monkeypatch, tmp_path):
     assert jobs["claude"].model == "claude-m2"
 
 
-@pytest.mark.parametrize("argv,expected", [
-    (["--model=", "--help"], "usage: rr"),
-    (["--model=", "--version"], "rr 9.8.7\n"),
-])
-def test_an_empty_model_leaves_help_and_version_alone(monkeypatch, capsys, argv, expected):
+@pytest.mark.parametrize("info", ["--help", "--version"])
+def test_an_empty_model_leaves_help_and_version_alone(monkeypatch, capsys, info):
     # A wrapper can put review flags before the caller's own; --help and --version still
-    # answer, as they do after any other flag.
-    monkeypatch.setattr("rocket_review.cli.version", lambda distribution: "9.8.7")
-    assert run_cli(monkeypatch, argv) == 0
-    assert expected in capsys.readouterr().out
+    # answer, exactly as they do alone. Compared with the plain run, not with a fixed
+    # text, because argparse colours its help when the environment asks for colour.
+    assert run_cli(monkeypatch, [info]) == 0
+    alone = capsys.readouterr()
+    assert run_cli(monkeypatch, ["--model=", info]) == 0
+    assert capsys.readouterr() == alone
 
 
 def test_an_empty_model_is_refused_before_the_config_is_read(monkeypatch, capsys):

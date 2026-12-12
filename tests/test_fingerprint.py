@@ -148,10 +148,14 @@ def test_refuses_the_settings_a_review_would_refuse(monkeypatch, capsys):
     ["--model", "m1", "--model="],
 ])
 def test_refuses_an_empty_model_beside_another_model(monkeypatch, capsys, models):
-    code, doc, err = run(monkeypatch, capsys, ["--fingerprint", "--mode", "diff", "--effort",
-                                               "high", "--backend", "codex", *models])
-    assert code == 1
-    assert doc is None
+    # Raw stdout rather than run()'s parsed document, which reads partial output as none.
+    monkeypatch.setattr("sys.argv", ["rr", "--fingerprint", "--mode", "diff", "--effort",
+                                     "high", "--backend", "codex", *models])
+    with pytest.raises(SystemExit) as e:
+        main()
+    out, err = capsys.readouterr()
+    assert e.value.code == 1
+    assert out == ""
     assert "--model is empty" in err
 
 
