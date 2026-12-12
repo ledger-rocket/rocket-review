@@ -4,6 +4,7 @@
 
 - rr refuses an empty or whitespace-only model and exits 1 before any backend runs, for
   `--model` and for a `--backend` item with nothing after its `:` (such as `codex:`).
+  An empty `--model` is refused also when another `--model` names a model.
   `--model ""` and `codex:` used to read as "no model", so the `[models]` pin, or the CLI's
   own default, ran in place of the model the caller meant, with no message. Leaving out
   `--model`, or writing a backend with no `:`, still takes the default.

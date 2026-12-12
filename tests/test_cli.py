@@ -291,6 +291,61 @@ def test_omitted_model_still_takes_the_configured_default(
     assert jobs[backend].model == model
 
 
+EMPTY_MODEL_ERROR = (
+    "Error: --model is empty; name a model, or leave out --model to use the default.\n"
+)
+
+
+@pytest.mark.parametrize("argv", [
+    # Every --model is kept and checked, so an empty one is refused wherever it stands.
+    ["--model=", "--model", "claude-m1"],
+    ["--model", "claude-m1", "--model="],
+    ["--backend", "claude", "--model", "  ", "--model", "claude-m1"],
+])
+def test_an_empty_model_is_refused_beside_another_model(monkeypatch, tmp_path, capsys, argv):
+    write_user_config(tmp_path, EMPTY_MODEL_USER_CONFIG)
+    jobs = _capture_jobs(monkeypatch, "codex", "claude")
+    monkeypatch.setattr("rocket_review.cli.ensure_diff_exists", lambda staged: None)
+    _installed(monkeypatch, "codex", "claude")
+    assert run_cli(monkeypatch, ["--diff", *argv]) == 1
+    assert capsys.readouterr().err == EMPTY_MODEL_ERROR
+    assert jobs == {}
+
+
+def test_a_repeated_model_takes_the_last_one(monkeypatch, tmp_path):
+    write_user_config(tmp_path, EMPTY_MODEL_USER_CONFIG)
+    jobs = _capture_jobs(monkeypatch, "codex", "claude")
+    monkeypatch.setattr("rocket_review.cli.ensure_diff_exists", lambda staged: None)
+    _installed(monkeypatch, "codex", "claude")
+    argv = ["--diff", "--backend", "claude", "--model", "claude-m1", "--model", "claude-m2"]
+    assert run_main(monkeypatch, argv) == 0
+    assert jobs["claude"].model == "claude-m2"
+
+
+@pytest.mark.parametrize("argv,expected", [
+    (["--model=", "--help"], "usage: rr"),
+    (["--model=", "--version"], "rr 9.8.7\n"),
+])
+def test_an_empty_model_leaves_help_and_version_alone(monkeypatch, capsys, argv, expected):
+    # A wrapper can put review flags before the caller's own; --help and --version still
+    # answer, as they do after any other flag.
+    monkeypatch.setattr("rocket_review.cli.version", lambda distribution: "9.8.7")
+    assert run_cli(monkeypatch, argv) == 0
+    assert expected in capsys.readouterr().out
+
+
+def test_an_empty_model_is_refused_before_the_config_is_read(monkeypatch, capsys):
+    # The caller's own flag is what is wrong, so neither a config file nor git or gh may
+    # answer first.
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("ran before the --model check")
+
+    monkeypatch.setattr("rocket_review.config.load", must_not_run)
+    monkeypatch.setattr("subprocess.run", must_not_run)
+    assert run_cli(monkeypatch, ["--diff", "--model="]) == 1
+    assert capsys.readouterr().err == EMPTY_MODEL_ERROR
+
+
 def test_api_alias_conflicts_with_an_explicit_backend(monkeypatch, tmp_path, capsys):
     # --api is shorthand for one backend, so pairing it with any explicit --backend is a
     # contradiction and is refused — including --backend codex, which neither wins nor is

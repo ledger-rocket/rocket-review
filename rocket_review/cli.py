@@ -738,14 +738,19 @@ def positive_int(value: str) -> int:
     return parsed
 
 
-def parse_backend_arg(value: str, single_model: str | None) -> list[tuple[str, str | None]]:
+def refuse_empty_model(model: str) -> None:
     # An empty model is refused, not read as "no model": [models] would fill it in, and a
     # caller that built `--model "$M"` from an unset variable would get a review from a
     # model it never named, with no message.
-    if single_model is not None and not single_model.strip():
+    if not model.strip():
         print("Error: --model is empty; name a model, or leave out --model to use the "
               "default.", file=sys.stderr)
         sys.exit(1)
+
+
+def parse_backend_arg(value: str, single_model: str | None) -> list[tuple[str, str | None]]:
+    if single_model is not None:
+        refuse_empty_model(single_model)
     specs: list[tuple[str, str | None]] = []
     for item in value.split(","):
         name, colon, model = item.strip().partition(":")
@@ -961,7 +966,7 @@ def _run():
              "Defaults per mode: plan -> codex, code -> claude, diff -> claude.",
     )
     parser.add_argument(
-        "--model", default=None,
+        "--model", action="append", default=None,
         help="Model for the single selected backend (codex uses your codex default "
              "from ~/.codex/config.toml, e.g. gpt-5.6-sol on ChatGPT plans; api defaults "
              "to gpt-5.6-terra; claude/opencode use the tool's own default). "
@@ -1068,6 +1073,13 @@ def _run():
     )
 
     args = parser.parse_args()
+
+    # Every --model is kept and checked, so a later one cannot hide an empty one; the check
+    # runs after parsing, so --help and --version still answer.
+    if args.model is not None:
+        for model in args.model:
+            refuse_empty_model(model)
+        args.model = args.model[-1]
 
     # Settled before anything else runs: a bad config must fail before any git, gh, or
     # backend work, and every check below judges the effective value, not just the flag.
