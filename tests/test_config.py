@@ -1140,6 +1140,15 @@ def test_no_docs_never_reads_the_config_docs(
 
 
 @pytest.mark.parametrize("where", ["project", "user"])
+def test_no_docs_alone_never_reads_the_config_docs(monkeypatch, tmp_path, where):
+    monkeypatch.chdir(repo_with_config_docs(tmp_path, where, with_doc=False))
+    jobs = fake_backends(monkeypatch)
+    assert run_main(monkeypatch, ["--diff", "--no-docs"]) == 0
+    assert jobs["claude"].docs_content is None
+    assert jobs["claude"].effort == "high"
+
+
+@pytest.mark.parametrize("where", ["project", "user"])
 def test_without_no_docs_the_config_docs_still_apply(monkeypatch, tmp_path, where):
     monkeypatch.chdir(repo_with_config_docs(tmp_path, where))
     jobs = fake_backends(monkeypatch)

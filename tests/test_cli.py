@@ -302,7 +302,7 @@ EMPTY_EFFORT_ERROR = (
     ["--effort", "   "],
     ["--backend", "codex", "--effort", ""],
     ["--backend", "codex,claude", "--effort=  "],
-    # argparse keeps the last --effort, so an empty one is refused wherever it stands.
+    # Every --effort is kept and checked, so an empty one is refused wherever it stands.
     ["--effort=", "--effort", "high"],
     ["--effort", "high", "--effort="],
 ])
@@ -316,6 +316,18 @@ def test_empty_effort_is_refused_before_any_backend_runs(monkeypatch, tmp_path, 
     assert run_cli(monkeypatch, ["--diff", *argv]) == 1
     assert capsys.readouterr().err == EMPTY_EFFORT_ERROR
     assert jobs == {}
+
+
+@pytest.mark.parametrize("argv,expected", [
+    (["--effort=", "--help"], "usage: rr"),
+    (["--effort=", "--version"], "rr 9.8.7\n"),
+])
+def test_an_empty_effort_leaves_help_and_version_alone(monkeypatch, capsys, argv, expected):
+    # A wrapper can put review flags before the caller's own; --help and --version still
+    # answer, as they do after any other flag.
+    monkeypatch.setattr("rocket_review.cli.version", lambda distribution: "9.8.7")
+    assert run_cli(monkeypatch, argv) == 0
+    assert expected in capsys.readouterr().out
 
 
 def test_empty_effort_is_refused_before_the_config_is_read(monkeypatch, capsys):
