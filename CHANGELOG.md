@@ -8,6 +8,19 @@
   own default, ran in place of the model the caller meant, with no message. Leaving out
   `--model`, or writing a backend with no `:`, still takes the default.
 
+- New `--no-docs`: a run uses no docs from the `docs` key of the project or user config,
+  and keeps every other config setting. The docs named on the command line still apply:
+  `--docs`, which already replaces a config's `docs`, and `--llms`, which adds to them.
+  `--no-config` was the only way to drop a config's docs before, and it drops every other
+  setting with them. `rr --fingerprint` follows the flag through `docs_sha256`, so a run
+  with `--no-docs` has the fingerprint of a config with no `docs`.
+
+- rr refuses an empty or whitespace-only `--effort` (`--effort ""`, `--effort=`) and exits 1
+  before any backend runs, also when another `--effort` names a level. An empty `--effort` used to outrank the configured `effort`, and
+  every backend then dropped it, so the review ran at the backend's own level with no
+  message. A whitespace-only one went to the backend as is. Leaving out `--effort` still
+  takes the configured effort. A config file's empty `effort` was already refused.
+
 ## 0.7.0
 
 - New `--instructions-file PATH` and `--schema-file PATH`. The first replaces the built-in

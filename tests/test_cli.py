@@ -291,6 +291,70 @@ def test_omitted_model_still_takes_the_configured_default(
     assert jobs[backend].model == model
 
 
+EMPTY_EFFORT_ERROR = (
+    "Error: --effort is empty; name a level, or leave out --effort to use the default.\n"
+)
+
+
+@pytest.mark.parametrize("argv", [
+    ["--effort", ""],
+    ["--effort="],
+    ["--effort", "   "],
+    ["--backend", "codex", "--effort", ""],
+    ["--backend", "codex,claude", "--effort=  "],
+    # Every --effort is kept and checked, so an empty one is refused wherever it stands.
+    ["--effort=", "--effort", "high"],
+    ["--effort", "high", "--effort="],
+])
+def test_empty_effort_is_refused_before_any_backend_runs(monkeypatch, tmp_path, capsys, argv):
+    # An empty --effort outranks the configured one, and every backend then drops it: the
+    # review would run at the backend's own level, which nobody named.
+    write_user_config(tmp_path, 'effort = "high"\n')
+    jobs = _capture_jobs(monkeypatch, "codex", "claude")
+    monkeypatch.setattr("rocket_review.cli.ensure_diff_exists", lambda staged: None)
+    _installed(monkeypatch, "codex", "claude")
+    assert run_cli(monkeypatch, ["--diff", *argv]) == 1
+    assert capsys.readouterr().err == EMPTY_EFFORT_ERROR
+    assert jobs == {}
+
+
+@pytest.mark.parametrize("info", ["--help", "--version"])
+def test_an_empty_effort_leaves_help_and_version_alone(monkeypatch, capsys, info):
+    # A wrapper can put review flags before the caller's own; --help and --version still
+    # answer, exactly as they do alone. Compared with the plain run, not with a fixed
+    # text, because argparse colours its help when the environment asks for colour.
+    assert run_cli(monkeypatch, [info]) == 0
+    alone = capsys.readouterr()
+    assert run_cli(monkeypatch, ["--effort=", info]) == 0
+    assert capsys.readouterr() == alone
+
+
+def test_empty_effort_is_refused_before_the_config_is_read(monkeypatch, capsys):
+    # The caller's own flag is what is wrong, so neither a config file nor git or gh may
+    # answer first.
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("ran before the --effort check")
+
+    monkeypatch.setattr("rocket_review.config.load", must_not_run)
+    monkeypatch.setattr("subprocess.run", must_not_run)
+    assert run_cli(monkeypatch, ["--diff", "--effort="]) == 1
+    assert capsys.readouterr().err == EMPTY_EFFORT_ERROR
+
+
+@pytest.mark.parametrize("argv,effort", [
+    ([], "high"),
+    (["--effort", "low"], "low"),
+    (["--effort", "low", "--effort", "medium"], "medium"),
+])
+def test_omitted_effort_still_takes_the_configured_effort(monkeypatch, tmp_path, argv, effort):
+    write_user_config(tmp_path, 'effort = "high"\n')
+    jobs = _capture_jobs(monkeypatch, "codex")
+    monkeypatch.setattr("rocket_review.cli.ensure_diff_exists", lambda staged: None)
+    _installed(monkeypatch, "codex")
+    assert run_main(monkeypatch, ["--diff", "--backend", "codex", *argv]) == 0
+    assert jobs["codex"].effort == effort
+
+
 def test_api_alias_conflicts_with_an_explicit_backend(monkeypatch, tmp_path, capsys):
     # --api is shorthand for one backend, so pairing it with any explicit --backend is a
     # contradiction and is refused — including --backend codex, which neither wins nor is
