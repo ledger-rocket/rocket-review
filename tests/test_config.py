@@ -1051,21 +1051,23 @@ def test_config_docs_and_the_llms_alias_combine(monkeypatch, tmp_path):
     assert "no bare excepts" in docs
 
 
-def repo_with_config_docs(tmp_path: Path, where: str) -> Path:
+def repo_with_config_docs(tmp_path: Path, where: str, *, with_doc: bool = True) -> Path:
     """A repo whose project or user config sets an effort and names standards.md.
 
     The repo also carries llms.txt and holds an untracked caller.md, the two docs a caller
-    can name on the command line.
+    can name on the command line. Without with_doc, standards.md does not exist.
     """
     body = "effort = 'high'\ndocs = ['standards.md']\n"
     if where == "project":
         run_from = make_repo(tmp_path, body)
-        (run_from / "standards.md").write_text("standards: prefer small diffs\n")
-        track(run_from, "standards.md")
+        if with_doc:
+            (run_from / "standards.md").write_text("standards: prefer small diffs\n")
+            track(run_from, "standards.md")
     else:
         run_from = make_repo(tmp_path)
         user = write_user_config(body)
-        (user.parent / "standards.md").write_text("standards: prefer small diffs\n")
+        if with_doc:
+            (user.parent / "standards.md").write_text("standards: prefer small diffs\n")
     (run_from / "llms.txt").write_text("llms: no bare excepts\n")
     track(run_from, "llms.txt")
     (run_from / "caller.md").write_text("caller: check the locking\n")
@@ -1115,6 +1117,26 @@ def test_no_docs_keeps_the_docs_named_on_the_command_line(
     docs = jobs["claude"].docs_content
     assert expected in docs
     assert "prefer small diffs" not in docs
+
+
+@pytest.mark.parametrize("where", ["project", "user"])
+@pytest.mark.parametrize("argv,expected", [
+    (["--llms"], "no bare excepts"),
+    (["--docs", "caller.md"], "check the locking"),
+])
+def test_no_docs_never_reads_the_config_docs(
+    monkeypatch, tmp_path, capsys, where, argv, expected
+):
+    # A run that reads a missing doc fails, so only a run that never reads the config's
+    # docs passes here; one that reads them and then drops them does not.
+    monkeypatch.chdir(repo_with_config_docs(tmp_path, where, with_doc=False))
+    jobs = fake_backends(monkeypatch)
+    assert run_main(monkeypatch, ["--diff", "--llms"]) == 1
+    assert "standards.md" in capsys.readouterr().err
+    assert jobs == {}
+    assert run_main(monkeypatch, ["--diff", "--no-docs", *argv]) == 0
+    assert expected in jobs["claude"].docs_content
+    assert jobs["claude"].effort == "high"
 
 
 @pytest.mark.parametrize("where", ["project", "user"])

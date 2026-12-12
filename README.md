@@ -230,7 +230,8 @@ rr --diff --effort high                        # more reasoning effort (per-back
   api take `minimal|low|medium|high`, claude takes `low|medium|high|xhigh|max`. An
   unsupported value fails loudly at the backend rather than being silently ignored.
 - An empty or whitespace-only `--effort` (`--effort ""`, `--effort=`) exits 1 before any
-  backend runs. Leave out `--effort` to use the configured effort or the backend's own.
+  backend runs, also when another `--effort` names a level. Leave out `--effort` to use the
+  configured effort or the backend's own.
 - opencode has no effort flag at all, so `--effort` errors if opencode is among the
   selected backends.
 - Heavy `--effort high` reviews — especially on reasoning models — can outrun the default

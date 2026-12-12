@@ -16,7 +16,7 @@
   with `--no-docs` has the fingerprint of a config with no `docs`.
 
 - rr refuses an empty or whitespace-only `--effort` (`--effort ""`, `--effort=`) and exits 1
-  before any backend runs. An empty `--effort` used to outrank the configured `effort`, and
+  before any backend runs, also when another `--effort` names a level. An empty `--effort` used to outrank the configured `effort`, and
   every backend then dropped it, so the review ran at the backend's own level with no
   message. A whitespace-only one went to the backend as is. Leaving out `--effort` still
   takes the configured effort. A config file's empty `effort` was already refused.

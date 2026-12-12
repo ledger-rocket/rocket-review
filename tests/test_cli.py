@@ -302,6 +302,9 @@ EMPTY_EFFORT_ERROR = (
     ["--effort", "   "],
     ["--backend", "codex", "--effort", ""],
     ["--backend", "codex,claude", "--effort=  "],
+    # argparse keeps the last --effort, so an empty one is refused wherever it stands.
+    ["--effort=", "--effort", "high"],
+    ["--effort", "high", "--effort="],
 ])
 def test_empty_effort_is_refused_before_any_backend_runs(monkeypatch, tmp_path, capsys, argv):
     # An empty --effort outranks the configured one, and every backend then drops it: the
@@ -315,7 +318,23 @@ def test_empty_effort_is_refused_before_any_backend_runs(monkeypatch, tmp_path, 
     assert jobs == {}
 
 
-@pytest.mark.parametrize("argv,effort", [([], "high"), (["--effort", "low"], "low")])
+def test_empty_effort_is_refused_before_the_config_is_read(monkeypatch, capsys):
+    # The caller's own flag is what is wrong, so neither a config file nor git or gh may
+    # answer first.
+    def must_not_run(*args, **kwargs):
+        raise AssertionError("ran before the --effort check")
+
+    monkeypatch.setattr("rocket_review.config.load", must_not_run)
+    monkeypatch.setattr("subprocess.run", must_not_run)
+    assert run_cli(monkeypatch, ["--diff", "--effort="]) == 1
+    assert capsys.readouterr().err == EMPTY_EFFORT_ERROR
+
+
+@pytest.mark.parametrize("argv,effort", [
+    ([], "high"),
+    (["--effort", "low"], "low"),
+    (["--effort", "low", "--effort", "medium"], "medium"),
+])
 def test_omitted_effort_still_takes_the_configured_effort(monkeypatch, tmp_path, argv, effort):
     write_user_config(tmp_path, 'effort = "high"\n')
     jobs = _capture_jobs(monkeypatch, "codex")
