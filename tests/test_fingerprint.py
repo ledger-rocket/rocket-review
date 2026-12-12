@@ -143,6 +143,22 @@ def test_refuses_the_settings_a_review_would_refuse(monkeypatch, capsys):
     assert doc is None
 
 
+@pytest.mark.parametrize("models", [
+    ["--model=", "--model", "m1"],
+    ["--model", "m1", "--model="],
+])
+def test_refuses_an_empty_model_beside_another_model(monkeypatch, capsys, models):
+    # Raw stdout rather than run()'s parsed document, which reads partial output as none.
+    monkeypatch.setattr("sys.argv", ["rr", "--fingerprint", "--mode", "diff", "--effort",
+                                     "high", "--backend", "codex", *models])
+    with pytest.raises(SystemExit) as e:
+        main()
+    out, err = capsys.readouterr()
+    assert e.value.code == 1
+    assert out == ""
+    assert "--model is empty" in err
+
+
 def test_refuses_a_backend_that_is_not_installed(monkeypatch, capsys):
     monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: "install it")
     code, doc, err = run(monkeypatch, capsys, BASE_ARGS)
