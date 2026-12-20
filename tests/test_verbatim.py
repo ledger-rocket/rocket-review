@@ -145,6 +145,8 @@ def test_a_review_sends_the_file_bytes_to_codex_on_stdin(monkeypatch, capsys, tm
     (lambda a: a + ["--diff"], "--verbatim reads no review source"),
     (lambda a: a + ["--commit", "HEAD"], "--verbatim reads no review source"),
     (lambda a: a + ["x.py"], "--verbatim reads no review source"),
+    (lambda a: a + ["--pr", "1"], "--verbatim reads no review source"),
+    (lambda a: a + ["--staged"], "--verbatim reads no review source"),
     (lambda a: a[:a.index("--backend") + 1] + ["codex,claude"] + a[a.index("--backend") + 2:],
      "--verbatim runs only the codex backend"),
     (lambda a: [x for x in a if x != "--no-docs"] + ["--docs", "STANDARDS.md"],
@@ -161,6 +163,53 @@ def test_what_would_add_to_the_prompt_is_refused(monkeypatch, capsys, files, cha
         code, _, err = _run(monkeypatch, capsys, change(_args(files)) + fingerprint)
         assert code == 1, err
         assert message in err
+
+
+def _user_config(text):
+    path = Path(os.environ["XDG_CONFIG_HOME"]) / "rocket-review" / "config.toml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
+def test_docs_from_a_config_file_are_refused_and_no_docs_clears_them(monkeypatch, capsys, files):
+    Path("STANDARDS.md").write_text("standards\n")
+    config = _user_config(f'docs = ["{Path("STANDARDS.md").resolve()}"]\n')
+    monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: None)
+    monkeypatch.setattr(codex, "review", lambda j: pytest.fail("codex must not run"))
+    args = [x for x in _args(files) if x != "--no-docs"]
+    for fingerprint in ([], ["--fingerprint"]):
+        code, _, err = _run(monkeypatch, capsys, args + fingerprint)
+        assert code == 1, err
+        assert "--verbatim sends no standards docs" in err
+        assert str(config) in err
+    code, out, err = _run(monkeypatch, capsys, _args(files, "--fingerprint"))
+    assert code == 0, err
+    assert json.loads(out)["verbatim"] is True
+
+
+def test_a_backend_from_a_config_file_other_than_codex_is_refused(monkeypatch, capsys, files):
+    config = _user_config('[backends]\ndiff = "claude"\n')
+    monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: "not installed")
+    args = _args(files)
+    i = args.index("--backend")
+    del args[i:i + 2]
+    for fingerprint in ([], ["--fingerprint"]):
+        code, _, err = _run(monkeypatch, capsys, args + fingerprint)
+        assert code == 1, err
+        # Before the binary check, so the user is not sent to install a backend --verbatim refuses.
+        assert "--verbatim runs only the codex backend" in err
+        assert "not installed" not in err
+        assert str(config) in err
+
+
+@pytest.mark.parametrize("backend", ["claude", "opencode", "api"])
+def test_a_backend_that_wraps_the_instructions_refuses_a_verbatim_job(backend):
+    import importlib
+    module = importlib.import_module(f"rocket_review.backends.{backend}")
+    with pytest.raises(base.BackendError, match="--verbatim runs only the codex backend"):
+        module.prompt(job())
+    assert module.prompt(job(verbatim=False))
 
 
 @pytest.mark.parametrize("drop", ["--instructions-file", "--schema-file"])

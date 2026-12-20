@@ -1272,6 +1272,13 @@ def _run():
     # [models] fills in the rest, exactly as writing the suffix out would have.
     specs = [(name, model or settings.models.get(name)) for name, model in specs]
 
+    if args.verbatim and any(name != "codex" for name, _ in specs):
+        # codex alone takes the schema as a constraint and the prompt on stdin; every other
+        # backend needs text of rr's around the instructions.
+        print("Error: --verbatim runs only the codex backend." + backend_origin,
+              file=sys.stderr)
+        sys.exit(1)
+
     if settings.effort and any(name == "opencode" for name, _ in specs):
         # opencode has no reasoning-effort flag; drop nothing silently.
         print(
@@ -1286,12 +1293,6 @@ def _run():
             print(f"Error: backend '{name}' unavailable — {hint}{backend_origin}",
                   file=sys.stderr)
             sys.exit(1)
-    if args.verbatim and any(name != "codex" for name, _ in specs):
-        # codex alone takes the schema as a constraint and the prompt on stdin; every other
-        # backend needs text of rr's around the instructions.
-        print("Error: --verbatim runs only the codex backend." + backend_origin,
-              file=sys.stderr)
-        sys.exit(1)
     if args.fingerprint:
         # Here and no earlier: every check a review makes before it touches content has run,
         # so a review that could not start has no fingerprint either. Imported here for the

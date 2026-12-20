@@ -89,6 +89,16 @@ class BackendError(Exception):
     """A backend failed to produce a review."""
 
 
+def refuse_verbatim(job: "ReviewJob", name: str) -> None:
+    """Raise when a backend that wraps the instructions is handed a verbatim job.
+
+    The CLI refuses such a run first; this keeps any other caller of a backend from getting
+    rr's text around a prompt that was meant to go alone.
+    """
+    if job.verbatim:
+        raise BackendError(f"--verbatim runs only the codex backend, not {name}")
+
+
 @dataclass
 class ReviewJob:
     mode: str
