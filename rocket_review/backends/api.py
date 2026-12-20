@@ -7,7 +7,13 @@ from pathlib import Path
 from typing import Any
 
 from rocket_review import repo
-from rocket_review.backends.base import BackendError, ReviewJob, format_duration, interrupted
+from rocket_review.backends.base import (
+    BackendError,
+    ReviewJob,
+    format_duration,
+    interrupted,
+    refuse_verbatim,
+)
 from rocket_review.models import REVIEW_SCHEMA
 from rocket_review.prompts import review_instructions
 
@@ -26,6 +32,7 @@ def prompt(job: ReviewJob) -> str:
     The extra instructions travel in the user message instead (_call_openai), and the
     fingerprint carries them on their own.
     """
+    refuse_verbatim(job, NAME)
     return review_instructions(job)
 
 

@@ -11,7 +11,8 @@ version (for api, the OpenAI SDK's version and the endpoint it sends to); effort
 api drops its file attachments when too little of it is left; whether the text comes from
 another repository, which also turns attachments off; the standards docs as read; the extra
 instructions; the --instructions-file text and the --schema-file bytes, through the prompt
-and schema hash; and the prompt each backend assembles for every source shape. Out: --full,
+and schema hash; whether --verbatim sends that text alone; and the prompt each backend
+assembles for every source shape. Out: --full,
 which only decides how much of an answer is printed.
 
 Config files enter through the settings they resolve to, never as bytes or paths: a comment
@@ -151,6 +152,7 @@ def prompt_digest(
     exec_commands: tuple[str, ...],
     instructions: str | None = None,
     output_schema: str | None = None,
+    verbatim: bool = False,
 ) -> str:
     """sha256 over the prompt each selected backend would send, for every source shape.
 
@@ -169,7 +171,7 @@ def prompt_digest(
                 commit=None, pr=False, git_cmd=None, model=model,
                 json_output=json_output, codex_sandbox=codex_sandbox,
                 exec_commands=exec_commands, instructions=instructions,
-                output_schema=output_schema,
+                output_schema=output_schema, verbatim=verbatim,
             )
             for key, value in shape.items():
                 setattr(job, key, value)
@@ -237,6 +239,7 @@ def describe(
     exec_commands: tuple[str, ...],
     instructions: str | None = None,
     output_schema: str | None = None,
+    verbatim: bool = False,
 ) -> dict[str, Any]:
     """The fingerprint document `rr --fingerprint` prints.
 
@@ -276,11 +279,12 @@ def describe(
         "foreign_repo": foreign_repo,
         "docs_sha256": _sha256(docs_content),
         "extra_sha256": _sha256(extra),
+        "verbatim": verbatim,
         "prompt_sha256": prompt_digest(
             mode, specs, docs_content=docs_content, extra=extra,
             json_output=settings.json, codex_sandbox=settings.codex_sandbox,
             exec_commands=exec_commands, instructions=instructions,
-            output_schema=output_schema,
+            output_schema=output_schema, verbatim=verbatim,
         ),
     }
     doc["fingerprint"] = digest(material(doc))

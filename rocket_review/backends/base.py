@@ -89,6 +89,16 @@ class BackendError(Exception):
     """A backend failed to produce a review."""
 
 
+def refuse_verbatim(job: "ReviewJob", name: str) -> None:
+    """Raise when a backend that wraps the instructions is handed a verbatim job.
+
+    The CLI refuses such a run first; this keeps any other caller of a backend from getting
+    rr's text around a prompt that was meant to go alone.
+    """
+    if job.verbatim:
+        raise BackendError(f"--verbatim runs only the codex backend, not {name}")
+
+
 @dataclass
 class ReviewJob:
     mode: str
@@ -166,6 +176,9 @@ class ReviewJob:
     #: opencode read it in their prompt, and the verdict is derived from the findings' ranks
     #: (models.parse_backend_output).
     output_schema: str | None = None
+    #: `--verbatim`: `instructions` is the whole prompt, sent as read, with nothing of rr's
+    #: around it. Only the codex backend takes it; the CLI refuses it for any other.
+    verbatim: bool = False
 
 
 def format_duration(seconds: int) -> str:
@@ -176,7 +189,10 @@ def format_duration(seconds: int) -> str:
     return f"{seconds} second" if seconds == 1 else f"{seconds} seconds"
 
 
-def run_command(cmd: list[str], *, stdin: str | None = None, timeout: int = TIMEOUT) -> str:
+def run_command(
+    cmd: list[str], *, stdin: str | None = None, timeout: int = TIMEOUT,
+    env: dict[str, str] | None = None,
+) -> str:
     # start_new_session puts the child in its own process group so a fan-out backend
     # that itself spawns children (a CLI shelling out to a model runner) can be torn
     # down as a whole. Without it, a Ctrl-C leaves the group orphaned and running until
@@ -201,6 +217,7 @@ def run_command(cmd: list[str], *, stdin: str | None = None, timeout: int = TIME
                 # files; a stray byte must not turn a finished review into a decode crash.
                 text=True, encoding="utf-8", errors="replace",
                 start_new_session=True,
+                env=env,
             )
         except FileNotFoundError:
             raise BackendError(f"{cmd[0]} not found on PATH")

@@ -16,6 +16,7 @@ ENVIRONMENT = (
 
 def prompt(job: ReviewJob) -> str:
     """The instructions this backend sends, and the text `rr --fingerprint` hashes."""
+    base.refuse_verbatim(job, NAME)
     return build_agent_prompt(job, ENVIRONMENT)
 
 

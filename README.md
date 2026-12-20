@@ -442,6 +442,25 @@ shape, and rr adds its description of that shape after the instructions.
 
 Both files are read as written, line endings included, and must not resolve into `.git`.
 
+### The instructions file as the whole prompt (`--verbatim`)
+
+```bash
+rr --verbatim --mode diff --json --no-docs --fail-on high --backend codex:gpt-6-astra \
+  --codex-sandbox workspace-write --instructions-file ci-prompt.txt --schema-file schema.json </dev/null
+```
+
+`--verbatim` sends the instructions file as the whole prompt, as its bytes, on codex's
+stdin, with no positional prompt. rr adds nothing to it: no `--prompt`, no sandbox
+statement, no evidence rule, no standards docs and no change to review. The file must tell
+the model how to read the change itself, for example with `git diff` in the checkout codex
+runs in. The schema goes to codex as `--output-schema`, and the verdict is derived as above.
+
+It runs only the codex backend, and needs `--instructions-file`, `--schema-file` (so
+`--json`) and `--mode`. rr refuses, before any backend runs, `--prompt`, a review source
+(files, `--diff`, `--staged`, `--commit`, `--pr` or a piped stdin) and standards docs (pass
+`--no-docs` when a config names them). `rr --fingerprint` records `verbatim` and hashes the
+prompt codex gets.
+
 ## Project standards (`--docs`)
 
 Point the reviewer at your project's standards docs — it flags deviations from
@@ -524,7 +543,11 @@ how much of the reviewer's machine the reviewer may touch. Set `workspace-write`
 `danger-full-access` in your user file, or pass `--codex-sandbox`, only on a host where
 codex's own sandbox cannot start (a container that may not create user namespaces fails
 with `bwrap: No permissions to create a new namespace`) and the surrounding environment
-is the boundary. What to review (`--diff`, `--pr`, files, `--mode`, `--prompt`) stays on the
+is the boundary. Under `workspace-write`, codex writes the working directory and a
+temporary directory of its own that rr makes for the run (the `TMPDIR` and
+`XDG_RUNTIME_DIR` of the commands it runs, unless your codex config's
+`shell_environment_policy.include_only` leaves them out), never `/tmp`, your `TMPDIR` or a
+`writable_roots` entry of your codex config (checked with codex-cli 0.173.0). What to review (`--diff`, `--pr`, files, `--mode`, `--prompt`) stays on the
 command line, where it is visible in the invocation.
 
 Anything else is an error, named rather than ignored: an unknown key or mode, a backend

@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- New `--verbatim`: the `--instructions-file` text is the whole prompt, sent as its bytes
+  on codex's stdin with no positional prompt, as a caller that builds its own prompt sends
+  it. rr adds no rubric, `--prompt`, sandbox statement, evidence rule, docs or content. It
+  runs the codex backend only, needs `--instructions-file`, `--schema-file` and `--mode`,
+  and refuses a review source and standards docs. `rr --fingerprint` records `verbatim`.
+
+- codex under `--codex-sandbox workspace-write` writes its working directory and a
+  temporary directory rr makes for the run, and no longer `/tmp`, the caller's `TMPDIR`
+  or a writable root from the user's codex config. Those hold the scripts of the process
+  that started rr, which run again after the review, so a prompt could have had codex
+  rewrite them. rr passes `sandbox_workspace_write.writable_roots=[]`,
+  `exclude_slash_tmp=true` and `exclude_tmpdir_env_var=false`, gives codex the directory
+  as `TMPDIR`, and gives the commands codex runs the same directory as `TMPDIR` and
+  `XDG_RUNTIME_DIR`, where `just` writes its recipe scripts, unless the user's codex
+  config's `shell_environment_policy.include_only` leaves them out. rr restores the
+  owner's bits of what the commands locked there before it removes the directory.
+  codex ignores a config key it does not know; this was checked against codex-cli
+  0.173.0.
+
 ## 0.8.0
 
 - rr refuses an empty or whitespace-only model and exits 1 before any backend runs, for
