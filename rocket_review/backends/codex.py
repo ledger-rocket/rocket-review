@@ -67,6 +67,22 @@ def _toml_string(value: str) -> str:
     return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
+def _owner_bits_at(name: str, dir_fd: int) -> None:
+    try:
+        os.chmod(name, stat.S_IRWXU, dir_fd=dir_fd, follow_symlinks=False)
+    except NotImplementedError:
+        # A no-follow chmod needs glibc 2.32 and /proc on Linux. Without it rr checks the
+        # entry first; it can only change between the check and the chmod if a command
+        # codex started is still running.
+        try:
+            if stat.S_ISDIR(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode):
+                os.chmod(name, stat.S_IRWXU, dir_fd=dir_fd)
+        except OSError:
+            pass
+    except (OSError, ValueError):
+        pass
+
+
 def _remove_private_tmp(path: str, fd: int) -> None:
     # The commands codex runs can leave directories without write or search bits (Go's
     # module cache is 0555), and can swap a directory, the top one too, for a symlink to
@@ -77,10 +93,7 @@ def _remove_private_tmp(path: str, fd: int) -> None:
         os.fchmod(fd, stat.S_IRWXU)
         for _, dirs, _, dir_fd in os.fwalk(".", dir_fd=fd):
             for name in dirs:
-                try:
-                    os.chmod(name, stat.S_IRWXU, dir_fd=dir_fd, follow_symlinks=False)
-                except (OSError, ValueError, NotImplementedError):
-                    pass
+                _owner_bits_at(name, dir_fd)
     except OSError:
         pass
     try:

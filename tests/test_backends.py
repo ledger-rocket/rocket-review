@@ -133,7 +133,21 @@ def test_the_private_directory_reaches_codex_as_toml(monkeypatch, tmp_path, name
     assert os.path.dirname(captured["env"]["TMPDIR"]) == str(caller_tmp)
 
 
-def test_what_codex_locked_in_its_directory_is_removed(monkeypatch, capsys):
+@pytest.mark.parametrize("nofollow_chmod", [True, False])
+def test_what_codex_locked_in_its_directory_is_removed(monkeypatch, capsys, tmp_path,
+                                                        nofollow_chmod):
+    # Without a no-follow chmod (glibc before 2.32, or no /proc) rr checks each entry first.
+    if not nofollow_chmod:
+        real_chmod = os.chmod
+
+        def chmod(path, mode, *, dir_fd=None, follow_symlinks=True):
+            if not follow_symlinks:
+                raise NotImplementedError("chmod: follow_symlinks unavailable on this platform")
+            return real_chmod(path, mode, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+
+        monkeypatch.setattr(codex.os, "chmod", chmod)
+    outside = _locked_outside(tmp_path)
+    before = _modes(outside)
     seen = {}
 
     def fake_run(cmd, *, stdin=None, timeout=900, env=None):
@@ -143,6 +157,7 @@ def test_what_codex_locked_in_its_directory_is_removed(monkeypatch, capsys):
         os.makedirs(cache)
         with open(os.path.join(cache, "f"), "w") as f:
             f.write("x")
+        os.symlink(outside, os.path.join(private, "gomod", "link"))
         os.chmod(cache, 0o555)
         os.chmod(os.path.join(private, "gomod"), 0o000)
         with open(cmd[cmd.index("-o") + 1], "w") as f:
@@ -152,6 +167,7 @@ def test_what_codex_locked_in_its_directory_is_removed(monkeypatch, capsys):
     monkeypatch.setattr(base, "run_command", fake_run)
     assert codex.review(job(codex_sandbox="workspace-write")) == "REVIEW TEXT"
     assert not os.path.exists(seen["private"])
+    assert _modes(outside) == before
     assert capsys.readouterr().err == ""
 
 
