@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- New `--verbatim`: the `--instructions-file` text is the whole prompt, sent as its bytes
+  on codex's stdin with no positional prompt, as a caller that builds its own prompt sends
+  it. rr adds no rubric, `--prompt`, sandbox statement, evidence rule, docs or content. It
+  runs the codex backend only, needs `--instructions-file`, `--schema-file` and `--mode`,
+  and refuses a review source and standards docs. `rr --fingerprint` records `verbatim`.
+
 ## 0.8.0
 
 - rr refuses an empty or whitespace-only model and exits 1 before any backend runs, for

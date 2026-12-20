@@ -166,6 +166,9 @@ class ReviewJob:
     #: opencode read it in their prompt, and the verdict is derived from the findings' ranks
     #: (models.parse_backend_output).
     output_schema: str | None = None
+    #: `--verbatim`: `instructions` is the whole prompt, sent as read, with nothing of rr's
+    #: around it. Only the codex backend takes it; the CLI refuses it for any other.
+    verbatim: bool = False
 
 
 def format_duration(seconds: int) -> str:

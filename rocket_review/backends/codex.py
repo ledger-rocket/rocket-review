@@ -45,11 +45,18 @@ def _environment(job: ReviewJob) -> str:
 
 def prompt(job: ReviewJob) -> str:
     """The instructions this backend sends, and the text `rr --fingerprint` hashes."""
+    if job.verbatim:
+        if job.instructions is None:
+            raise BackendError("a verbatim review has no instructions to send")
+        return job.instructions
     return build_agent_prompt(job, _environment(job), enforces_schema=True)
 
 
 def review(job: ReviewJob) -> str:
-    prompt_file = base.write_prompt_file(prompt(job))
+    text = prompt(job)
+    # A verbatim prompt goes on stdin with no positional prompt, as CI's codex-action sends
+    # it; any other goes through a file, because codex reads a positional prompt from argv.
+    prompt_file = None if job.verbatim else base.write_prompt_file(text)
     with tempfile.NamedTemporaryFile(suffix=".md", delete=False) as f:
         outfile = Path(f.name)
     schema_file = None
@@ -73,15 +80,17 @@ def review(job: ReviewJob) -> str:
                 else:
                     json.dump(REVIEW_SCHEMA, sf)
             cmd += ["--output-schema", str(schema_file)]
-        cmd.append(f"Read the file {prompt_file} for your full instructions, then follow them.")
+        if prompt_file is not None:
+            cmd.append(f"Read the file {prompt_file} for your full instructions, then follow them.")
         timeout = base.TIMEOUT if job.timeout is None else job.timeout
-        base.run_command(cmd, timeout=timeout)
+        base.run_command(cmd, stdin=text if job.verbatim else None, timeout=timeout)
         output = outfile.read_text(encoding="utf-8", errors="replace").strip()
         if not output:
             raise BackendError("codex produced no output")
         return output
     finally:
         outfile.unlink(missing_ok=True)
-        prompt_file.unlink(missing_ok=True)
+        if prompt_file is not None:
+            prompt_file.unlink(missing_ok=True)
         if schema_file:
             schema_file.unlink(missing_ok=True)

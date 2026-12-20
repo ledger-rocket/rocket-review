@@ -731,6 +731,14 @@ def stdin_has_input() -> bool:
     return stat.S_ISFIFO(mode) or stat.S_ISREG(mode)
 
 
+def refuse_verbatim_docs(verbatim: bool, docs: str | None, settings: config.Settings) -> None:
+    """Exit 1 when a --verbatim run would carry standards docs, which no prompt of it holds."""
+    if verbatim and docs:
+        print("Error: --verbatim sends no standards docs; pass --no-docs, or leave out --docs "
+              "and --llms." + where_set(settings, "docs"), file=sys.stderr)
+        sys.exit(1)
+
+
 def positive_int(value: str) -> int:
     parsed = int(value)
     if parsed <= 0:
@@ -992,6 +1000,13 @@ def _run():
              "unknown-rank finding, else approve. Needs --json and --instructions-file.",
     )
     parser.add_argument(
+        "--verbatim", action="store_true",
+        help="Send the --instructions-file text as the whole prompt, on codex's stdin, with "
+             "nothing of rr's around it: no rubric, no --prompt, no sandbox statement, no "
+             "docs and no content to review. Codex only. Needs --instructions-file, "
+             "--schema-file and --mode, and reads no review source.",
+    )
+    parser.add_argument(
         "--effort", action="append", default=None, metavar="LEVEL",
         help="Reasoning effort, passed through to the backend (values differ per backend: "
              "codex/api e.g. minimal|low|medium|high; claude low|medium|high|xhigh|max). "
@@ -1130,6 +1145,11 @@ def _run():
         )
         sys.exit(1)
 
+    if args.verbatim and not (args.instructions_file and args.schema_file):
+        print("Error: --verbatim needs --instructions-file and --schema-file: the file is the "
+              "whole prompt, and the schema is the answer's shape it asks for.",
+              file=sys.stderr)
+        sys.exit(1)
     if args.schema_file and not settings.json:
         print("Error: --schema-file requires --json (the answer must be parsed to derive its "
               "verdict)." + where_set(settings, "json"), file=sys.stderr)
@@ -1137,6 +1157,10 @@ def _run():
     if args.schema_file and not args.instructions_file:
         print("Error: --schema-file requires --instructions-file: rr's own rubric asks for "
               "rr's own schema.", file=sys.stderr)
+        sys.exit(1)
+    if args.verbatim and args.prompt is not None:
+        print("Error: --verbatim sends the --instructions-file text alone; --prompt would add "
+              "to it.", file=sys.stderr)
         sys.exit(1)
     instructions = read_instructions(args.instructions_file)
     output_schema = read_schema(args.schema_file)
@@ -1196,6 +1220,11 @@ def _run():
     # --fingerprint reads no content, so a pipe on stdin is not a source it could collide
     # with: a hook runs it with the push's ref lines, or a diff, already waiting there.
     sources = explicit_sources + (0 if args.fingerprint else int(stdin_has_input()))
+    if args.verbatim and sources:
+        # The model reads the change itself, from the checkout the instructions describe.
+        print("Error: --verbatim reads no review source (files, --diff, --staged, --commit, "
+              "--pr or stdin): the instructions file is the whole prompt.", file=sys.stderr)
+        sys.exit(1)
     if sources > 1:
         print("Error: specify only one review source (files, --diff, --staged, --commit, --pr, or stdin).", file=sys.stderr)
         sys.exit(1)
@@ -1207,6 +1236,12 @@ def _run():
         mode = "diff"
     elif args.files:
         mode = detect_mode(args.files)
+    elif args.verbatim:
+        if not args.mode:
+            print("Error: --verbatim needs --mode (plan, code or diff): it reads no review "
+                  "source that would name one.", file=sys.stderr)
+            sys.exit(1)
+        mode = args.mode
     elif args.fingerprint:
         # Guessing "diff" from a non-tty stdin, as a review does, would make the answer
         # depend on how the caller wired its streams rather than on what it asked for.
@@ -1251,6 +1286,12 @@ def _run():
             print(f"Error: backend '{name}' unavailable — {hint}{backend_origin}",
                   file=sys.stderr)
             sys.exit(1)
+    if args.verbatim and any(name != "codex" for name, _ in specs):
+        # codex alone takes the schema as a constraint and the prompt on stdin; every other
+        # backend needs text of rr's around the instructions.
+        print("Error: --verbatim runs only the codex backend." + backend_origin,
+              file=sys.stderr)
+        sys.exit(1)
     if args.fingerprint:
         # Here and no earlier: every check a review makes before it touches content has run,
         # so a review that could not start has no fingerprint either. Imported here for the
@@ -1258,6 +1299,7 @@ def _run():
         from rocket_review import fingerprint
 
         docs = collect_docs(settings.docs, args.llms, source=docs_source(settings, layers))
+        refuse_verbatim_docs(args.verbatim, docs, settings)
         # Which source flag was given, never what it holds: stdin is not read here, so a
         # review fed on stdin is fingerprinted as "unspecified" every time.
         source = next(
@@ -1269,7 +1311,7 @@ def _run():
         doc = fingerprint.describe(
             mode=mode, source=source, specs=specs, settings=settings, docs_content=docs,
             extra=args.prompt, foreign_repo=bool(args.repo), exec_commands=exec_commands,
-            instructions=instructions, output_schema=output_schema,
+            instructions=instructions, output_schema=output_schema, verbatim=args.verbatim,
         )
         print(json.dumps(doc, indent=2))
         sys.exit(0)
@@ -1293,7 +1335,9 @@ def _run():
     git_cmd: str | None = None
     commit_oid: str | None = None
     changed_paths: list[str] = []
-    if args.pr:
+    if args.verbatim:
+        pass  # the model reads the change from the checkout, as the instructions tell it
+    elif args.pr:
         pr_description, diff = get_pr_content(args.pr, repo=args.repo)
         content = f"=== PULL REQUEST ===\n{pr_description}\n=== END PULL REQUEST ===\n\n{diff}"
         # The patch is what is under review; a PR body quoting a patch is prose, not it.
@@ -1332,6 +1376,7 @@ def _run():
 
     # Read project standards docs
     docs_content = collect_docs(settings.docs, args.llms, source=docs_source(settings, layers))
+    refuse_verbatim_docs(args.verbatim, docs_content, settings)
 
     # Per-backend model is injected by run_one; the template leaves it unset.
     job = ReviewJob(
@@ -1353,6 +1398,7 @@ def _run():
         output_schema=output_schema,
         foreign_repo=bool(args.repo),
         changed_paths=changed_paths,
+        verbatim=args.verbatim,
     )
 
     base.begin_fanout()
