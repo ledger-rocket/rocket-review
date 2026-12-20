@@ -62,32 +62,43 @@ def prompt(job: ReviewJob) -> str:
 def _toml_string(value: str) -> str:
     # A TOML basic string. json.dumps writes the same escapes, except that it writes a
     # character outside the BMP as a surrogate pair, which TOML refuses, so it keeps
-    # non-ASCII as it is; codex reads a -c value that is not TOML as the raw text.
-    return json.dumps(value, ensure_ascii=False)
+    # non-ASCII as it is, and DEL, which TOML refuses raw, is escaped. codex reads a -c
+    # value that is not TOML as the raw text.
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
 
 
-def _remove_private_tmp(path: str) -> None:
-    # The commands codex runs leave directories without write or search bits (Go's module
-    # cache is 0555). They run as this user, so rr restores the owner's bits first, each
-    # directory before os.walk enters it.
-    def owner_bits(directory: str) -> None:
-        try:
-            os.chmod(directory, stat.S_IRWXU)
-        except OSError:
-            pass
-
-    owner_bits(path)
-    for root, dirs, _ in os.walk(path):
-        for name in dirs:
-            child = os.path.join(root, name)
-            if not os.path.islink(child):
-                owner_bits(child)
-    shutil.rmtree(path, ignore_errors=True)
-    if os.path.exists(path):
+def _remove_private_tmp(path: str, fd: int) -> None:
+    # The commands codex runs can leave directories without write or search bits (Go's
+    # module cache is 0555), and can swap a directory, the top one too, for a symlink to
+    # one outside. rr restores the owner's bits only through the descriptor it opened when
+    # it made the directory and names under it that it never follows, and removes the path
+    # only if it is still a directory (rmtree does not follow a symlink).
+    try:
+        os.fchmod(fd, stat.S_IRWXU)
+        for _, dirs, _, dir_fd in os.fwalk(".", dir_fd=fd):
+            for name in dirs:
+                try:
+                    os.chmod(name, stat.S_IRWXU, dir_fd=dir_fd, follow_symlinks=False)
+                except (OSError, ValueError, NotImplementedError):
+                    pass
+    except OSError:
+        pass
+    try:
+        shutil.rmtree(path, ignore_errors=True)
+        # A removed directory has no links left; one codex moved away still has.
+        left = os.fstat(fd).st_nlink > 0
+    finally:
+        os.close(fd)
+    if left:
         print(f"rr: could not remove codex's temporary directory {path}", file=sys.stderr)
 
 
 def review(job: ReviewJob) -> str:
+    # A verbatim review reads the change from the checkout. prompt() takes these fields,
+    # because the fingerprint fills them in, so the review refuses them.
+    if job.verbatim and (job.content or job.commit or job.git_cmd or job.pr):
+        raise BackendError("a verbatim review reads the change from the checkout; "
+                           "it takes no content, commit, git command or pull request")
     text = prompt(job)
     # A verbatim prompt goes on stdin with no positional prompt, as CI's codex-action sends
     # it; any other goes through a file, because codex reads a positional prompt from argv.
@@ -96,6 +107,7 @@ def review(job: ReviewJob) -> str:
         outfile = Path(f.name)
     schema_file = None
     private_tmp = None
+    private_fd = None
     env = None
     try:
         cmd = ["codex", "exec", "-s", job.codex_sandbox, "-o", str(outfile)]
@@ -114,6 +126,7 @@ def review(job: ReviewJob) -> str:
             # scripts. codex ignores a -c key it does not know, so these were checked against
             # codex-cli 0.173.0, where a command can write neither /tmp nor the caller's TMPDIR.
             private_tmp = tempfile.mkdtemp(prefix="rr-codex-tmp.")
+            private_fd = os.open(private_tmp, os.O_RDONLY | os.O_DIRECTORY)
             cmd += [
                 "-c", "sandbox_workspace_write.writable_roots=[]",
                 "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
@@ -146,7 +159,10 @@ def review(job: ReviewJob) -> str:
     finally:
         outfile.unlink(missing_ok=True)
         if private_tmp is not None:
-            _remove_private_tmp(private_tmp)
+            if private_fd is None:
+                os.rmdir(private_tmp)
+            else:
+                _remove_private_tmp(private_tmp, private_fd)
         if prompt_file is not None:
             prompt_file.unlink(missing_ok=True)
         if schema_file:

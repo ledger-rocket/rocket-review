@@ -64,8 +64,8 @@ def _workspace_write_config(private):
         "sandbox_workspace_write.writable_roots=[]",
         "sandbox_workspace_write.exclude_slash_tmp=true",
         "sandbox_workspace_write.exclude_tmpdir_env_var=false",
-        f"shell_environment_policy.set.TMPDIR={json.dumps(private, ensure_ascii=False)}",
-        f"shell_environment_policy.set.XDG_RUNTIME_DIR={json.dumps(private, ensure_ascii=False)}",
+        f"shell_environment_policy.set.TMPDIR={codex._toml_string(private)}",
+        f"shell_environment_policy.set.XDG_RUNTIME_DIR={codex._toml_string(private)}",
     ]
 
 
@@ -109,7 +109,8 @@ def test_workspace_write_codex_gets_a_temporary_directory_of_its_own(monkeypatch
     assert not os.path.exists(private)
 
 
-@pytest.mark.parametrize("name", ["plain", "caf\u00e9", "lab\U0001f9ea", 'q"uote\\back'])
+@pytest.mark.parametrize("name", ["plain", "caf\u00e9", "lab\U0001f9ea", 'q"uote\\back',
+                                  "del\x7f", "tab\tnl\n"])
 def test_the_private_directory_reaches_codex_as_toml(monkeypatch, tmp_path, name):
     # codex reads each -c value as TOML, and a value that is not TOML as its raw text.
     caller_tmp = tmp_path / name
@@ -152,6 +153,68 @@ def test_what_codex_locked_in_its_directory_is_removed(monkeypatch, capsys):
     assert codex.review(job(codex_sandbox="workspace-write")) == "REVIEW TEXT"
     assert not os.path.exists(seen["private"])
     assert capsys.readouterr().err == ""
+
+
+def _locked_outside(tmp_path):
+    outside = tmp_path / "outside"
+    (outside / "inner").mkdir(parents=True)
+    (outside / "inner" / "keep").write_text("keep")
+    os.chmod(outside / "inner", 0o555)
+    return outside
+
+
+def _modes(outside):
+    return (stat.S_IMODE(outside.stat().st_mode),
+            stat.S_IMODE((outside / "inner").stat().st_mode),
+            (outside / "inner" / "keep").read_text())
+
+
+def test_a_symlink_codex_left_in_its_directory_is_not_followed(monkeypatch, tmp_path, capsys):
+    outside = _locked_outside(tmp_path)
+    before = _modes(outside)
+    seen = {}
+
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
+        seen["private"] = env["TMPDIR"]
+        os.symlink(outside, os.path.join(env["TMPDIR"], "link"))
+        os.mkdir(os.path.join(env["TMPDIR"], "d"))
+        os.symlink(outside / "inner", os.path.join(env["TMPDIR"], "d", "link"))
+        with open(cmd[cmd.index("-o") + 1], "w") as f:
+            f.write("REVIEW TEXT")
+        return ""
+
+    monkeypatch.setattr(base, "run_command", fake_run)
+    assert codex.review(job(codex_sandbox="workspace-write")) == "REVIEW TEXT"
+    assert _modes(outside) == before
+    assert not os.path.lexists(seen["private"])
+    assert capsys.readouterr().err == ""
+
+
+def test_a_directory_codex_swapped_for_a_symlink_is_left_as_it_is(monkeypatch, tmp_path, capsys):
+    outside = _locked_outside(tmp_path)
+    before = _modes(outside)
+    seen = {}
+
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
+        private = env["TMPDIR"]
+        seen["private"] = private
+        os.rename(private, private + ".moved")
+        os.symlink(outside, private)
+        with open(cmd[cmd.index("-o") + 1], "w") as f:
+            f.write("REVIEW TEXT")
+        return ""
+
+    monkeypatch.setattr(base, "run_command", fake_run)
+    try:
+        assert codex.review(job(codex_sandbox="workspace-write")) == "REVIEW TEXT"
+        assert _modes(outside) == before
+        assert os.path.islink(seen["private"])
+        assert capsys.readouterr().err == (
+            f"rr: could not remove codex's temporary directory {seen['private']}\n")
+    finally:
+        os.unlink(seen["private"])
+        os.rmdir(seen["private"] + ".moved")
+        os.chmod(outside / "inner", 0o755)
 
 
 def test_a_directory_rr_cannot_remove_is_named(monkeypatch, capsys):

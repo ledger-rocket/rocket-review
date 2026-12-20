@@ -168,6 +168,10 @@ def test_a_review_sends_the_file_bytes_to_codex_on_stdin(monkeypatch, capsys, tm
      "--verbatim runs only the codex backend; pass --backend codex."),
     (lambda a: [x for x in a if x != "--no-docs"] + ["--docs", "STANDARDS.md"],
      "--verbatim sends no standards docs"),
+    (lambda a: [x for x in a if x != "--no-docs"] + ["--llms", "STANDARDS.md"],
+     "--verbatim sends no standards docs"),
+    (lambda a: a[:a.index("--backend")] + a[a.index("--backend") + 2:] + ["--api"],
+     "--verbatim runs only the codex backend"),
     (lambda a: [x for i, x in enumerate(a) if x != "--mode" and a[i - 1] != "--mode"],
      "--verbatim needs --mode"),
 ])
@@ -307,3 +311,21 @@ def test_the_fingerprint_moves_with_one_byte_of_the_file(monkeypatch, capsys, fi
 def test_codex_refuses_a_verbatim_job_that_carries_more_than_the_instructions(field):
     with pytest.raises(base.BackendError, match="sends the instructions alone"):
         codex.prompt(job(**{field: "more text"}))
+
+
+def test_the_plan_default_backend_runs_codex(monkeypatch, capsys, files):
+    monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: None)
+    monkeypatch.setattr("rocket_review.cli.available", lambda name: True)
+    args = _without_backend(files)
+    args[args.index("--mode") + 1] = "plan"
+    code, out, err = _run(monkeypatch, capsys, args + ["--fingerprint"])
+    assert code == 0, err
+    assert json.loads(out)["backends"][0]["name"] == "codex"
+
+
+@pytest.mark.parametrize("field,value", [("content", "diff --git a b"), ("commit", "HEAD"),
+                                         ("git_cmd", "git diff"), ("pr", True)])
+def test_codex_refuses_a_verbatim_review_of_a_change_it_was_handed(monkeypatch, field, value):
+    monkeypatch.setattr(base, "run_command", lambda *a, **k: pytest.fail("codex must not run"))
+    with pytest.raises(base.BackendError, match="reads the change from the checkout"):
+        codex.review(job(**{field: value}))
