@@ -3,6 +3,7 @@ import os
 import re
 import stat
 import threading
+import tomllib
 import types
 
 import pytest
@@ -63,8 +64,8 @@ def _workspace_write_config(private):
         "sandbox_workspace_write.writable_roots=[]",
         "sandbox_workspace_write.exclude_slash_tmp=true",
         "sandbox_workspace_write.exclude_tmpdir_env_var=false",
-        f"shell_environment_policy.set.TMPDIR={json.dumps(private)}",
-        f"shell_environment_policy.set.XDG_RUNTIME_DIR={json.dumps(private)}",
+        f"shell_environment_policy.set.TMPDIR={json.dumps(private, ensure_ascii=False)}",
+        f"shell_environment_policy.set.XDG_RUNTIME_DIR={json.dumps(private, ensure_ascii=False)}",
     ]
 
 
@@ -106,6 +107,71 @@ def test_workspace_write_codex_gets_a_temporary_directory_of_its_own(monkeypatch
     assert {k: v for k, v in env.items() if k != "TMPDIR"} == {
         k: v for k, v in os.environ.items() if k != "TMPDIR"}
     assert not os.path.exists(private)
+
+
+@pytest.mark.parametrize("name", ["plain", "caf\u00e9", "lab\U0001f9ea", 'q"uote\\back'])
+def test_the_private_directory_reaches_codex_as_toml(monkeypatch, tmp_path, name):
+    # codex reads each -c value as TOML, and a value that is not TOML as its raw text.
+    caller_tmp = tmp_path / name
+    caller_tmp.mkdir()
+    monkeypatch.setattr(codex.tempfile, "tempdir", str(caller_tmp))
+    captured = {}
+
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
+        captured.update(cmd=cmd, env=env)
+        with open(cmd[cmd.index("-o") + 1], "w") as f:
+            f.write("REVIEW TEXT")
+        return ""
+
+    monkeypatch.setattr(base, "run_command", fake_run)
+    codex.review(job(codex_sandbox="workspace-write"))
+    config = [captured["cmd"][i + 1] for i, a in enumerate(captured["cmd"]) if a == "-c"]
+    for key in ("TMPDIR", "XDG_RUNTIME_DIR"):
+        entry = next(c for c in config if c.startswith(f"shell_environment_policy.set.{key}="))
+        assert tomllib.loads("v = " + entry.split("=", 1)[1])["v"] == captured["env"]["TMPDIR"]
+    assert os.path.dirname(captured["env"]["TMPDIR"]) == str(caller_tmp)
+
+
+def test_what_codex_locked_in_its_directory_is_removed(monkeypatch, capsys):
+    seen = {}
+
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
+        private = env["TMPDIR"]
+        seen["private"] = private
+        cache = os.path.join(private, "gomod", "pkg")
+        os.makedirs(cache)
+        with open(os.path.join(cache, "f"), "w") as f:
+            f.write("x")
+        os.chmod(cache, 0o555)
+        os.chmod(os.path.join(private, "gomod"), 0o000)
+        with open(cmd[cmd.index("-o") + 1], "w") as f:
+            f.write("REVIEW TEXT")
+        return ""
+
+    monkeypatch.setattr(base, "run_command", fake_run)
+    assert codex.review(job(codex_sandbox="workspace-write")) == "REVIEW TEXT"
+    assert not os.path.exists(seen["private"])
+    assert capsys.readouterr().err == ""
+
+
+def test_a_directory_rr_cannot_remove_is_named(monkeypatch, capsys):
+    seen = {}
+
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
+        seen["private"] = env["TMPDIR"]
+        with open(cmd[cmd.index("-o") + 1], "w") as f:
+            f.write("REVIEW TEXT")
+        return ""
+
+    monkeypatch.setattr(base, "run_command", fake_run)
+    real_rmtree = codex.shutil.rmtree
+    monkeypatch.setattr(codex.shutil, "rmtree", lambda path, ignore_errors=False: None)
+    try:
+        assert codex.review(job(codex_sandbox="workspace-write")) == "REVIEW TEXT"
+        assert capsys.readouterr().err == (
+            f"rr: could not remove codex's temporary directory {seen['private']}\n")
+    finally:
+        real_rmtree(seen["private"], ignore_errors=True)
 
 
 def test_codex_default_models():

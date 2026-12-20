@@ -100,8 +100,15 @@ def test_codex_reads_the_prompt_on_stdin_with_no_positional_prompt(monkeypatch):
                    "-m", "gpt-6-astra",
                    *[x for c in config for x in ("-c", c)],
                    "--output-schema", cmd[-1]]
-    assert config[0] == "model_reasoning_effort=medium"
-    assert config[1].startswith("sandbox_workspace_write.")
+    private = json.loads(config[4].split("=", 1)[1])
+    assert config == [
+        "model_reasoning_effort=medium",
+        "sandbox_workspace_write.writable_roots=[]",
+        "sandbox_workspace_write.exclude_slash_tmp=true",
+        "sandbox_workspace_write.exclude_tmpdir_env_var=false",
+        f"shell_environment_policy.set.TMPDIR={json.dumps(private)}",
+        f"shell_environment_policy.set.XDG_RUNTIME_DIR={json.dumps(private)}",
+    ]
 
 
 def test_a_verbatim_job_with_no_instructions_is_refused(monkeypatch):

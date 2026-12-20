@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -58,6 +59,34 @@ def prompt(job: ReviewJob) -> str:
     return build_agent_prompt(job, _environment(job), enforces_schema=True)
 
 
+def _toml_string(value: str) -> str:
+    # A TOML basic string. json.dumps writes the same escapes, except that it writes a
+    # character outside the BMP as a surrogate pair, which TOML refuses, so it keeps
+    # non-ASCII as it is; codex reads a -c value that is not TOML as the raw text.
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _remove_private_tmp(path: str) -> None:
+    # The commands codex runs leave directories without write or search bits (Go's module
+    # cache is 0555). They run as this user, so rr restores the owner's bits first, each
+    # directory before os.walk enters it.
+    def owner_bits(directory: str) -> None:
+        try:
+            os.chmod(directory, stat.S_IRWXU)
+        except OSError:
+            pass
+
+    owner_bits(path)
+    for root, dirs, _ in os.walk(path):
+        for name in dirs:
+            child = os.path.join(root, name)
+            if not os.path.islink(child):
+                owner_bits(child)
+    shutil.rmtree(path, ignore_errors=True)
+    if os.path.exists(path):
+        print(f"rr: could not remove codex's temporary directory {path}", file=sys.stderr)
+
+
 def review(job: ReviewJob) -> str:
     text = prompt(job)
     # A verbatim prompt goes on stdin with no positional prompt, as CI's codex-action sends
@@ -89,8 +118,8 @@ def review(job: ReviewJob) -> str:
                 "-c", "sandbox_workspace_write.writable_roots=[]",
                 "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
                 "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=false",
-                "-c", f"shell_environment_policy.set.TMPDIR={json.dumps(private_tmp)}",
-                "-c", f"shell_environment_policy.set.XDG_RUNTIME_DIR={json.dumps(private_tmp)}",
+                "-c", f"shell_environment_policy.set.TMPDIR={_toml_string(private_tmp)}",
+                "-c", f"shell_environment_policy.set.XDG_RUNTIME_DIR={_toml_string(private_tmp)}",
             ]
             env = {**os.environ, "TMPDIR": private_tmp}
         if job.json_output:
@@ -117,11 +146,7 @@ def review(job: ReviewJob) -> str:
     finally:
         outfile.unlink(missing_ok=True)
         if private_tmp is not None:
-            shutil.rmtree(private_tmp, ignore_errors=True)
-            # codex can make what it wrote there unremovable, by its mode.
-            if os.path.exists(private_tmp):
-                print(f"rr: could not remove codex's temporary directory {private_tmp}",
-                      file=sys.stderr)
+            _remove_private_tmp(private_tmp)
         if prompt_file is not None:
             prompt_file.unlink(missing_ok=True)
         if schema_file:

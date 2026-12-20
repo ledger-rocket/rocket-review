@@ -15,8 +15,11 @@
   rewrite them. rr passes `sandbox_workspace_write.writable_roots=[]`,
   `exclude_slash_tmp=true` and `exclude_tmpdir_env_var=false`, gives codex the directory
   as `TMPDIR`, and gives the commands codex runs the same directory as `TMPDIR` and
-  `XDG_RUNTIME_DIR`, where `just` writes its recipe scripts. codex ignores a config key
-  it does not know; this was checked against codex-cli 0.173.0.
+  `XDG_RUNTIME_DIR`, where `just` writes its recipe scripts, unless the user's codex
+  config's `shell_environment_policy.include_only` leaves them out. rr restores the
+  owner's bits of what the commands locked there before it removes the directory.
+  codex ignores a config key it does not know; this was checked against codex-cli
+  0.173.0.
 
 ## 0.8.0
 

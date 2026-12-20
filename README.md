@@ -545,7 +545,8 @@ codex's own sandbox cannot start (a container that may not create user namespace
 with `bwrap: No permissions to create a new namespace`) and the surrounding environment
 is the boundary. Under `workspace-write`, codex writes the working directory and a
 temporary directory of its own that rr makes for the run (the `TMPDIR` and
-`XDG_RUNTIME_DIR` of the commands it runs), never `/tmp`, your `TMPDIR` or a
+`XDG_RUNTIME_DIR` of the commands it runs, unless your codex config's
+`shell_environment_policy.include_only` leaves them out), never `/tmp`, your `TMPDIR` or a
 `writable_roots` entry of your codex config (checked with codex-cli 0.173.0). What to review (`--diff`, `--pr`, files, `--mode`, `--prompt`) stays on the
 command line, where it is visible in the invocation.
 
