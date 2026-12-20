@@ -95,10 +95,13 @@ def test_codex_reads_the_prompt_on_stdin_with_no_positional_prompt(monkeypatch):
     assert captured["stdin"] == INSTRUCTIONS
     assert captured["schema"] == SCHEMA
     # Every argument is a flag or a flag's value: no positional prompt follows them.
+    config = [a for i, a in enumerate(cmd) if i > 0 and cmd[i - 1] == "-c"]
     assert cmd == ["codex", "exec", "-s", "workspace-write", "-o", cmd[5],
-                   "-m", "gpt-6-astra", "-c", "model_reasoning_effort=medium",
-                   "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
-                   "--output-schema", cmd[13]]
+                   "-m", "gpt-6-astra",
+                   *[x for c in config for x in ("-c", c)],
+                   "--output-schema", cmd[-1]]
+    assert config[0] == "model_reasoning_effort=medium"
+    assert config[1].startswith("sandbox_workspace_write.")
 
 
 def test_a_verbatim_job_with_no_instructions_is_refused(monkeypatch):

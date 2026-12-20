@@ -58,36 +58,53 @@ def test_codex_sandbox_comes_from_the_job(monkeypatch):
     assert captured["cmd"][:4] == ["codex", "exec", "-s", "danger-full-access"]
 
 
+def _workspace_write_config(private):
+    return [
+        "sandbox_workspace_write.writable_roots=[]",
+        "sandbox_workspace_write.exclude_slash_tmp=true",
+        "sandbox_workspace_write.exclude_tmpdir_env_var=false",
+        f"shell_environment_policy.set.TMPDIR={json.dumps(private)}",
+        f"shell_environment_policy.set.XDG_RUNTIME_DIR={json.dumps(private)}",
+    ]
+
+
 @pytest.mark.parametrize("sandbox", CODEX_SANDBOX_MODES)
-def test_workspace_write_codex_gets_a_temporary_directory_of_its_own(monkeypatch, sandbox):
+@pytest.mark.parametrize("fails", [False, True])
+def test_workspace_write_codex_gets_a_temporary_directory_of_its_own(monkeypatch, sandbox, fails):
     # The scripts of the process that started rr live in /tmp and $TMPDIR and run again
-    # after the review, so codex writes neither.
+    # after the review, so codex writes neither, whatever the user's codex config adds.
     captured = {}
 
     def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured.update(cmd=cmd, env=env)
         if env is not None:
             captured["existed"] = os.path.isdir(env["TMPDIR"])
+        if fails:
+            raise BackendError("codex failed")
         with open(cmd[cmd.index("-o") + 1], "w") as f:
             f.write("REVIEW TEXT")
         return ""
 
     monkeypatch.setattr(base, "run_command", fake_run)
-    monkeypatch.setenv("TMPDIR", os.environ.get("TMPDIR", "/tmp"))
-    codex.review(job(codex_sandbox=sandbox))
+    if fails:
+        with pytest.raises(BackendError):
+            codex.review(job(codex_sandbox=sandbox))
+    else:
+        codex.review(job(codex_sandbox=sandbox))
     cmd, env = captured["cmd"], captured["env"]
+    config = [cmd[i + 1] for i, a in enumerate(cmd) if a == "-c"]
     if sandbox != "workspace-write":
         assert env is None
-        assert not any(a.startswith("sandbox_workspace_write.") for a in cmd)
+        assert not any(c.startswith(("sandbox_workspace_write.", "shell_environment_policy."))
+                       for c in config)
         return
-    assert cmd[cmd.index("sandbox_workspace_write.exclude_slash_tmp=true") - 1] == "-c"
     private = env["TMPDIR"]
     assert captured["existed"]
-    assert env["XDG_RUNTIME_DIR"] == private
-    assert private != os.environ["TMPDIR"]
     assert os.path.basename(private).startswith("rr-codex-tmp.")
-    assert {k: v for k, v in env.items() if k not in ("TMPDIR", "XDG_RUNTIME_DIR")} == {
-        k: v for k, v in os.environ.items() if k not in ("TMPDIR", "XDG_RUNTIME_DIR")}
+    assert config[-5:] == _workspace_write_config(private)
+    # Only TMPDIR changes for codex itself; its commands get XDG_RUNTIME_DIR through the config.
+    assert {k: v for k, v in env.items() if k != "TMPDIR"} == {
+        k: v for k, v in os.environ.items() if k != "TMPDIR"}
     assert not os.path.exists(private)
 
 

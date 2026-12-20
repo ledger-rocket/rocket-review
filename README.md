@@ -544,8 +544,9 @@ how much of the reviewer's machine the reviewer may touch. Set `workspace-write`
 codex's own sandbox cannot start (a container that may not create user namespaces fails
 with `bwrap: No permissions to create a new namespace`) and the surrounding environment
 is the boundary. Under `workspace-write`, codex writes the working directory and a
-temporary directory of its own that rr makes for the run (its `TMPDIR` and
-`XDG_RUNTIME_DIR`), never `/tmp` or your `TMPDIR`. What to review (`--diff`, `--pr`, files, `--mode`, `--prompt`) stays on the
+temporary directory of its own that rr makes for the run (the `TMPDIR` and
+`XDG_RUNTIME_DIR` of the commands it runs), never `/tmp`, your `TMPDIR` or a
+`writable_roots` entry of your codex config (checked with codex-cli 0.173.0). What to review (`--diff`, `--pr`, files, `--mode`, `--prompt`) stays on the
 command line, where it is visible in the invocation.
 
 Anything else is an error, named rather than ignored: an unknown key or mode, a backend

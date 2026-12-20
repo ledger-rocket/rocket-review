@@ -9,11 +9,14 @@
   and refuses a review source and standards docs. `rr --fingerprint` records `verbatim`.
 
 - codex under `--codex-sandbox workspace-write` writes its working directory and a
-  temporary directory rr makes for the run, which it gets as `TMPDIR` and
-  `XDG_RUNTIME_DIR`, and no longer `/tmp` or the caller's `TMPDIR`
-  (`sandbox_workspace_write.exclude_slash_tmp=true`). Those hold the scripts of the
-  process that started rr, which run again after the review, so a prompt could have had
-  codex rewrite them.
+  temporary directory rr makes for the run, and no longer `/tmp`, the caller's `TMPDIR`
+  or a writable root from the user's codex config. Those hold the scripts of the process
+  that started rr, which run again after the review, so a prompt could have had codex
+  rewrite them. rr passes `sandbox_workspace_write.writable_roots=[]`,
+  `exclude_slash_tmp=true` and `exclude_tmpdir_env_var=false`, gives codex the directory
+  as `TMPDIR`, and gives the commands codex runs the same directory as `TMPDIR` and
+  `XDG_RUNTIME_DIR`, where `just` writes its recipe scripts. codex ignores a config key
+  it does not know; this was checked against codex-cli 0.173.0.
 
 ## 0.8.0
 

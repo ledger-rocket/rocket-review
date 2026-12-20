@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
@@ -75,14 +76,23 @@ def review(job: ReviewJob) -> str:
         if job.effort:
             cmd += ["-c", f"model_reasoning_effort={job.effort}"]
         if job.codex_sandbox == "workspace-write":
-            # By default workspace-write lets codex write /tmp and $TMPDIR too. On a developer's
-            # host they hold the scripts of the process that started rr, which run again after
-            # the review, so a prompt could have codex rewrite them. codex gets a directory of
-            # its own as TMPDIR and as XDG_RUNTIME_DIR, where `just` writes its recipe scripts,
-            # and /tmp stays read-only.
+            # By default workspace-write lets codex write /tmp and $TMPDIR too, and a user's
+            # config can add writable roots. On a developer's host /tmp and $TMPDIR hold the
+            # scripts of the process that started rr, which run again after the review, so a
+            # prompt could have codex rewrite them. The writable roots are pinned to the working
+            # directory and a directory of codex's own: its TMPDIR, which the sandbox grants,
+            # and, for the commands it runs, XDG_RUNTIME_DIR, where `just` writes its recipe
+            # scripts. codex ignores a -c key it does not know, so these were checked against
+            # codex-cli 0.173.0, where a command can write neither /tmp nor the caller's TMPDIR.
             private_tmp = tempfile.mkdtemp(prefix="rr-codex-tmp.")
-            cmd += ["-c", "sandbox_workspace_write.exclude_slash_tmp=true"]
-            env = {**os.environ, "TMPDIR": private_tmp, "XDG_RUNTIME_DIR": private_tmp}
+            cmd += [
+                "-c", "sandbox_workspace_write.writable_roots=[]",
+                "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
+                "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=false",
+                "-c", f"shell_environment_policy.set.TMPDIR={json.dumps(private_tmp)}",
+                "-c", f"shell_environment_policy.set.XDG_RUNTIME_DIR={json.dumps(private_tmp)}",
+            ]
+            env = {**os.environ, "TMPDIR": private_tmp}
         if job.json_output:
             with tempfile.NamedTemporaryFile(
                 mode="w", suffix=".json", delete=False, encoding="utf-8", newline="",
@@ -108,6 +118,10 @@ def review(job: ReviewJob) -> str:
         outfile.unlink(missing_ok=True)
         if private_tmp is not None:
             shutil.rmtree(private_tmp, ignore_errors=True)
+            # codex can make what it wrote there unremovable, by its mode.
+            if os.path.exists(private_tmp):
+                print(f"rr: could not remove codex's temporary directory {private_tmp}",
+                      file=sys.stderr)
         if prompt_file is not None:
             prompt_file.unlink(missing_ok=True)
         if schema_file:
