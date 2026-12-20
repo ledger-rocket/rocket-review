@@ -28,7 +28,7 @@ def test_registry_has_codex_and_api():
 def test_codex_builds_readonly_exec_command(monkeypatch, tmp_path):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["cmd"] = cmd
         # emulate codex writing the -o output file
         out = cmd[cmd.index("-o") + 1]
@@ -46,7 +46,7 @@ def test_codex_builds_readonly_exec_command(monkeypatch, tmp_path):
 def test_codex_sandbox_comes_from_the_job(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["cmd"] = cmd
         out = cmd[cmd.index("-o") + 1]
         with open(out, "w") as f:
@@ -58,6 +58,39 @@ def test_codex_sandbox_comes_from_the_job(monkeypatch):
     assert captured["cmd"][:4] == ["codex", "exec", "-s", "danger-full-access"]
 
 
+@pytest.mark.parametrize("sandbox", CODEX_SANDBOX_MODES)
+def test_workspace_write_codex_gets_a_temporary_directory_of_its_own(monkeypatch, sandbox):
+    # The scripts of the process that started rr live in /tmp and $TMPDIR and run again
+    # after the review, so codex writes neither.
+    captured = {}
+
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
+        captured.update(cmd=cmd, env=env)
+        if env is not None:
+            captured["existed"] = os.path.isdir(env["TMPDIR"])
+        with open(cmd[cmd.index("-o") + 1], "w") as f:
+            f.write("REVIEW TEXT")
+        return ""
+
+    monkeypatch.setattr(base, "run_command", fake_run)
+    monkeypatch.setenv("TMPDIR", os.environ.get("TMPDIR", "/tmp"))
+    codex.review(job(codex_sandbox=sandbox))
+    cmd, env = captured["cmd"], captured["env"]
+    if sandbox != "workspace-write":
+        assert env is None
+        assert not any(a.startswith("sandbox_workspace_write.") for a in cmd)
+        return
+    assert cmd[cmd.index("sandbox_workspace_write.exclude_slash_tmp=true") - 1] == "-c"
+    private = env["TMPDIR"]
+    assert captured["existed"]
+    assert env["XDG_RUNTIME_DIR"] == private
+    assert private != os.environ["TMPDIR"]
+    assert os.path.basename(private).startswith("rr-codex-tmp.")
+    assert {k: v for k, v in env.items() if k not in ("TMPDIR", "XDG_RUNTIME_DIR")} == {
+        k: v for k, v in os.environ.items() if k not in ("TMPDIR", "XDG_RUNTIME_DIR")}
+    assert not os.path.exists(private)
+
+
 def test_codex_default_models():
     assert codex.DEFAULT_MODEL is None
     assert api.DEFAULT_MODEL == "gpt-5.6-terra"
@@ -66,7 +99,7 @@ def test_codex_default_models():
 def test_codex_default_model_omits_flag(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["cmd"] = cmd
         out = cmd[cmd.index("-o") + 1]
         with open(out, "w") as f:
@@ -81,7 +114,7 @@ def test_codex_default_model_omits_flag(monkeypatch):
 def test_codex_effort_inserts_reasoning_config(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["cmd"] = cmd
         out = cmd[cmd.index("-o") + 1]
         with open(out, "w") as f:
@@ -100,7 +133,7 @@ def test_codex_effort_inserts_reasoning_config(monkeypatch):
 def test_codex_no_effort_omits_reasoning_config(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["cmd"] = cmd
         out = cmd[cmd.index("-o") + 1]
         with open(out, "w") as f:
@@ -115,7 +148,7 @@ def test_codex_no_effort_omits_reasoning_config(monkeypatch):
 def test_claude_effort_appends_flag(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["cmd"] = cmd
         return "ok"
 
@@ -128,7 +161,7 @@ def test_claude_effort_appends_flag(monkeypatch):
 def test_claude_no_effort_omits_flag(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["cmd"] = cmd
         return "ok"
 
@@ -321,7 +354,7 @@ def test_api_alias_resolves_to_the_newest_dated_snapshot(monkeypatch):
 
 
 def test_codex_empty_output_raises(monkeypatch):
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         out = cmd[cmd.index("-o") + 1]
         with open(out, "w") as f:
             f.write("")
@@ -362,7 +395,7 @@ def test_api_missing_key_raises_backend_error(monkeypatch):
 def test_codex_json_mode_passes_output_schema(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["cmd"] = cmd
         out = cmd[cmd.index("-o") + 1]
         with open(out, "w") as f:
@@ -472,7 +505,7 @@ def test_api_call_failure_becomes_a_backend_error(monkeypatch):
 def test_claude_uses_readonly_allowlist_and_stdin(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["cmd"] = cmd
         captured["stdin"] = stdin
         return "CLAUDE REVIEW"
@@ -497,7 +530,7 @@ def test_claude_uses_readonly_allowlist_and_stdin(monkeypatch):
 def test_claude_git_view_rule_is_exact_match_not_wildcard(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["cmd"] = cmd
         return "ok"
 
@@ -517,7 +550,7 @@ def test_claude_git_view_rule_is_exact_match_not_wildcard(monkeypatch):
 def test_claude_prompt_states_its_read_only_tools(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["stdin"] = stdin
         return "ok"
 
@@ -535,7 +568,7 @@ def test_claude_prompt_names_exactly_the_allow_listed_git_command(monkeypatch):
     # The prompt and --allowedTools are built from one source, so they cannot drift apart.
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["cmd"], captured["stdin"] = cmd, stdin
         return "ok"
 
@@ -555,7 +588,7 @@ def test_claude_prompt_names_exactly_the_allow_listed_git_command(monkeypatch):
 def test_claude_asks_for_exactly_the_command_it_allow_lists(monkeypatch, source):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["cmd"], captured["stdin"] = cmd, stdin
         return "ok"
 
@@ -576,7 +609,7 @@ def test_claude_asks_for_exactly_the_command_it_allow_lists(monkeypatch, source)
 def test_claude_default_model_omits_flag(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["cmd"] = cmd
         return "ok"
 
@@ -588,7 +621,7 @@ def test_claude_default_model_omits_flag(monkeypatch):
 def test_opencode_run_command_with_model(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["cmd"] = cmd
         captured["stdin"] = stdin
         return "OPENCODE REVIEW"
@@ -611,7 +644,7 @@ def test_codex_prompt_states_the_sandbox_policy_it_runs_under(monkeypatch, mode)
         captured["prompt"] = text
         return real_write(text)
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         with open(cmd[cmd.index("-o") + 1], "w") as f:
             f.write("REVIEW TEXT")
         return ""
@@ -636,7 +669,7 @@ def test_codex_refuses_a_sandbox_it_cannot_describe(monkeypatch):
 def test_opencode_prompt_states_the_plan_agent_limits(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["stdin"] = stdin
         return "ok"
 
@@ -647,7 +680,7 @@ def test_opencode_prompt_states_the_plan_agent_limits(monkeypatch):
 
 
 def test_opencode_empty_output_raises(monkeypatch):
-    monkeypatch.setattr(base, "run_command", lambda cmd, *, stdin=None, timeout=900: "  ")
+    monkeypatch.setattr(base, "run_command", lambda cmd, *, stdin=None, timeout=900, env=None: "  ")
     with pytest.raises(BackendError):
         opencode.review(job())
 
@@ -659,7 +692,7 @@ def test_opencode_delivers_materialized_content_via_stdin(monkeypatch):
     # array-valued flag swallows the message, and its Read tool truncates large attachments).
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["cmd"] = cmd
         captured["stdin"] = stdin
         return "OPENCODE REVIEW"
@@ -810,7 +843,7 @@ def test_run_command_zero_timeout_falsy_still_honored_by_codex_and_claude_null_c
     # so a programmatically-constructed job(timeout=0) is not silently coerced to 900.
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["timeout"] = timeout
         out = cmd[cmd.index("-o") + 1]
         with open(out, "w") as f:
@@ -990,7 +1023,7 @@ def test_run_command_uses_new_session_for_group_kill(monkeypatch):
 def test_codex_default_timeout_is_900(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["timeout"] = timeout
         out = cmd[cmd.index("-o") + 1]
         with open(out, "w") as f:
@@ -1005,7 +1038,7 @@ def test_codex_default_timeout_is_900(monkeypatch):
 def test_codex_custom_timeout_passed_through(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["timeout"] = timeout
         out = cmd[cmd.index("-o") + 1]
         with open(out, "w") as f:
@@ -1020,7 +1053,7 @@ def test_codex_custom_timeout_passed_through(monkeypatch):
 def test_claude_default_timeout_is_900(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["timeout"] = timeout
         return "ok"
 
@@ -1032,7 +1065,7 @@ def test_claude_default_timeout_is_900(monkeypatch):
 def test_claude_custom_timeout_passed_through(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["timeout"] = timeout
         return "ok"
 
@@ -1044,7 +1077,7 @@ def test_claude_custom_timeout_passed_through(monkeypatch):
 def test_opencode_default_timeout_is_900(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["timeout"] = timeout
         return "ok"
 
@@ -1056,7 +1089,7 @@ def test_opencode_default_timeout_is_900(monkeypatch):
 def test_opencode_custom_timeout_passed_through(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["timeout"] = timeout
         return "ok"
 
@@ -1074,7 +1107,7 @@ PARITY_JOB = dict(docs_content="STANDARDS", extra="check the locking", json_outp
 def test_stdin_backends_send_the_prompt_the_fingerprint_hashes(monkeypatch, mod):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["stdin"] = stdin
         return "REVIEW TEXT"
 
@@ -1086,7 +1119,7 @@ def test_stdin_backends_send_the_prompt_the_fingerprint_hashes(monkeypatch, mod)
 def test_codex_sends_the_prompt_the_fingerprint_hashes(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         prompt_file = re.search(r"Read the file (.+?) for your full instructions", cmd[-1]).group(1)
         with open(prompt_file) as f:
             captured["prompt"] = f.read()
@@ -1114,7 +1147,7 @@ def test_api_sends_the_prompt_the_fingerprint_hashes(monkeypatch):
 def _claude_call(monkeypatch, **kw):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["cmd"], captured["stdin"] = cmd, stdin
         return "ok"
 
@@ -1246,7 +1279,7 @@ def test_auth_passes_the_kept_settings_as_a_private_file_and_removes_it(monkeypa
     write_claude_settings(MIXED_USER_SETTINGS)
     seen = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         path = cmd[cmd.index("--settings") + 1]
         seen["cmd"], seen["path"] = cmd, path
         seen["file_mode"] = stat.S_IMODE(os.stat(path).st_mode)
@@ -1271,7 +1304,7 @@ def test_auth_settings_file_is_removed_when_the_run_fails(monkeypatch):
     write_claude_settings(MIXED_USER_SETTINGS)
     seen = {}
 
-    def failing_run(cmd, *, stdin=None, timeout=900):
+    def failing_run(cmd, *, stdin=None, timeout=900, env=None):
         seen["path"] = cmd[cmd.index("--settings") + 1]
         raise BackendError("claude failed (exit 1)")
 

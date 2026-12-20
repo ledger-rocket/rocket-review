@@ -8,6 +8,13 @@
   runs the codex backend only, needs `--instructions-file`, `--schema-file` and `--mode`,
   and refuses a review source and standards docs. `rr --fingerprint` records `verbatim`.
 
+- codex under `--codex-sandbox workspace-write` writes its working directory and a
+  temporary directory rr makes for the run, which it gets as `TMPDIR` and
+  `XDG_RUNTIME_DIR`, and no longer `/tmp` or the caller's `TMPDIR`
+  (`sandbox_workspace_write.exclude_slash_tmp=true`). Those hold the scripts of the
+  process that started rr, which run again after the review, so a prompt could have had
+  codex rewrite them.
+
 ## 0.8.0
 
 - rr refuses an empty or whitespace-only model and exits 1 before any backend runs, for

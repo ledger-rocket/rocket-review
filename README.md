@@ -543,7 +543,9 @@ how much of the reviewer's machine the reviewer may touch. Set `workspace-write`
 `danger-full-access` in your user file, or pass `--codex-sandbox`, only on a host where
 codex's own sandbox cannot start (a container that may not create user namespaces fails
 with `bwrap: No permissions to create a new namespace`) and the surrounding environment
-is the boundary. What to review (`--diff`, `--pr`, files, `--mode`, `--prompt`) stays on the
+is the boundary. Under `workspace-write`, codex writes the working directory and a
+temporary directory of its own that rr makes for the run (its `TMPDIR` and
+`XDG_RUNTIME_DIR`), never `/tmp` or your `TMPDIR`. What to review (`--diff`, `--pr`, files, `--mode`, `--prompt`) stays on the
 command line, where it is visible in the invocation.
 
 Anything else is an error, named rather than ignored: an unknown key or mode, a backend

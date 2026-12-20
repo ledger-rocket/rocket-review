@@ -1,4 +1,6 @@
 import json
+import os
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -22,8 +24,8 @@ SANDBOX_ENVIRONMENTS = {
     ),
     "workspace-write": (
         "This review runs under Codex's workspace-write sandbox policy: the sandbox permits "
-        "reading files, and editing files in the working directory and the sandbox's other "
-        "writable roots, which normally include a temporary directory; editing anywhere else "
+        "reading files, and editing files in the working directory and in the temporary "
+        "directory that TMPDIR names; editing anywhere else "
         "needs approval, and network access is restricted. Do not modify the project's files."
     ),
     "danger-full-access": (
@@ -63,6 +65,8 @@ def review(job: ReviewJob) -> str:
     with tempfile.NamedTemporaryFile(suffix=".md", delete=False) as f:
         outfile = Path(f.name)
     schema_file = None
+    private_tmp = None
+    env = None
     try:
         cmd = ["codex", "exec", "-s", job.codex_sandbox, "-o", str(outfile)]
         model = job.model or DEFAULT_MODEL
@@ -70,6 +74,15 @@ def review(job: ReviewJob) -> str:
             cmd += ["-m", model]
         if job.effort:
             cmd += ["-c", f"model_reasoning_effort={job.effort}"]
+        if job.codex_sandbox == "workspace-write":
+            # By default workspace-write lets codex write /tmp and $TMPDIR too. On a developer's
+            # host they hold the scripts of the process that started rr, which run again after
+            # the review, so a prompt could have codex rewrite them. codex gets a directory of
+            # its own as TMPDIR and as XDG_RUNTIME_DIR, where `just` writes its recipe scripts,
+            # and /tmp stays read-only.
+            private_tmp = tempfile.mkdtemp(prefix="rr-codex-tmp.")
+            cmd += ["-c", "sandbox_workspace_write.exclude_slash_tmp=true"]
+            env = {**os.environ, "TMPDIR": private_tmp, "XDG_RUNTIME_DIR": private_tmp}
         if job.json_output:
             with tempfile.NamedTemporaryFile(
                 mode="w", suffix=".json", delete=False, encoding="utf-8", newline="",
@@ -86,13 +99,15 @@ def review(job: ReviewJob) -> str:
         if prompt_file is not None:
             cmd.append(f"Read the file {prompt_file} for your full instructions, then follow them.")
         timeout = base.TIMEOUT if job.timeout is None else job.timeout
-        base.run_command(cmd, stdin=text if job.verbatim else None, timeout=timeout)
+        base.run_command(cmd, stdin=text if job.verbatim else None, timeout=timeout, env=env)
         output = outfile.read_text(encoding="utf-8", errors="replace").strip()
         if not output:
             raise BackendError("codex produced no output")
         return output
     finally:
         outfile.unlink(missing_ok=True)
+        if private_tmp is not None:
+            shutil.rmtree(private_tmp, ignore_errors=True)
         if prompt_file is not None:
             prompt_file.unlink(missing_ok=True)
         if schema_file:

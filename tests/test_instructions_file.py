@@ -160,7 +160,7 @@ def test_the_api_keeps_the_instructions_bytes_before_rrs_format_section():
 def test_codex_hands_codex_the_schema_file_bytes(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured["schema"] = Path(cmd[cmd.index("--output-schema") + 1]).read_text()
         Path(cmd[cmd.index("-o") + 1]).write_text(ci_reply())
         return ""
@@ -513,7 +513,7 @@ def test_the_schema_file_reaches_codex_with_its_line_endings(monkeypatch, capsys
     (tmp_path / "s").write_bytes(crlf)
     sent = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         sent["schema"] = Path(cmd[cmd.index("--output-schema") + 1]).read_bytes()
         prompt_file = cmd[-1].removeprefix("Read the file ").split(" for your full")[0]
         sent["prompt"] = Path(prompt_file).read_bytes()

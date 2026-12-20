@@ -189,7 +189,10 @@ def format_duration(seconds: int) -> str:
     return f"{seconds} second" if seconds == 1 else f"{seconds} seconds"
 
 
-def run_command(cmd: list[str], *, stdin: str | None = None, timeout: int = TIMEOUT) -> str:
+def run_command(
+    cmd: list[str], *, stdin: str | None = None, timeout: int = TIMEOUT,
+    env: dict[str, str] | None = None,
+) -> str:
     # start_new_session puts the child in its own process group so a fan-out backend
     # that itself spawns children (a CLI shelling out to a model runner) can be torn
     # down as a whole. Without it, a Ctrl-C leaves the group orphaned and running until
@@ -214,6 +217,7 @@ def run_command(cmd: list[str], *, stdin: str | None = None, timeout: int = TIME
                 # files; a stray byte must not turn a finished review into a decode crash.
                 text=True, encoding="utf-8", errors="replace",
                 start_new_session=True,
+                env=env,
             )
         except FileNotFoundError:
             raise BackendError(f"{cmd[0]} not found on PATH")

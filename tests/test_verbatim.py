@@ -83,7 +83,7 @@ def test_the_prompt_is_the_file_bytes_and_nothing_else():
 def test_codex_reads_the_prompt_on_stdin_with_no_positional_prompt(monkeypatch):
     captured = {}
 
-    def fake_run(cmd, *, stdin=None, timeout=900):
+    def fake_run(cmd, *, stdin=None, timeout=900, env=None):
         captured.update(cmd=cmd, stdin=stdin,
                         schema=Path(cmd[cmd.index("--output-schema") + 1]).read_text())
         Path(cmd[cmd.index("-o") + 1]).write_text(REPLY)
@@ -97,7 +97,8 @@ def test_codex_reads_the_prompt_on_stdin_with_no_positional_prompt(monkeypatch):
     # Every argument is a flag or a flag's value: no positional prompt follows them.
     assert cmd == ["codex", "exec", "-s", "workspace-write", "-o", cmd[5],
                    "-m", "gpt-6-astra", "-c", "model_reasoning_effort=medium",
-                   "--output-schema", cmd[11]]
+                   "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
+                   "--output-schema", cmd[13]]
 
 
 def test_a_verbatim_job_with_no_instructions_is_refused(monkeypatch):
@@ -109,11 +110,12 @@ def test_a_verbatim_job_with_no_instructions_is_refused(monkeypatch):
 # --- the command line -------------------------------------------------------------------
 
 FAKE_CODEX = """#!{python}
-import json, sys
+import json, os, sys
 from pathlib import Path
 args = sys.argv[1:]
 data = sys.stdin.buffer.read()
-Path({record!r}).write_text(json.dumps({{"argv": args, "stdin": data.decode("utf-8")}}))
+Path({record!r}).write_text(json.dumps({{"argv": args, "stdin": data.decode("utf-8"),
+                                         "tmpdir": os.environ.get("TMPDIR")}}))
 Path(args[args.index("-o") + 1]).write_text({reply!r})
 """
 
@@ -138,6 +140,8 @@ def test_a_review_sends_the_file_bytes_to_codex_on_stdin(monkeypatch, capsys, tm
     assert argv[argv.index("-c") + 1] == "model_reasoning_effort=medium"
     assert "--output-schema" in argv
     assert not any("Read the file" in a for a in argv)
+    # workspace-write: the codex process runs with a temporary directory of rr's making.
+    assert os.path.basename(seen["tmpdir"]).startswith("rr-codex-tmp.")
 
 
 @pytest.mark.parametrize("change, message", [
