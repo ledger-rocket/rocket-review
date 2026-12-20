@@ -581,8 +581,8 @@ def test_probe_runs_in_a_session_without_a_terminal(tmp_path):
 def test_a_probe_that_reads_the_terminal_is_failed_and_needs_a_login(
     monkeypatch, capsys, tmp_path
 ):
-    """The PRO-8328 case: a CLI that asks for its login on /dev/tty. With no terminal the
-    open fails at once, and that failure is a gap, never `unknown`."""
+    """A CLI that asks for its login on /dev/tty. With no terminal the open fails at
+    once, and that failure is a gap, never `unknown`."""
     cmd = fake_cli(tmp_path, (
         "import sys\n"
         "try:\n"

@@ -1,8 +1,8 @@
 """`--verbatim`: the --instructions-file text is the whole prompt, and rr adds nothing to it.
 
-The caller is LedgerRocket's pre-push review, which must send codex the prompt CI's scripts
+The caller is a pre-push review, which must send codex the prompt its CI scripts
 build, byte for byte, as CI's codex-action sends it: the prompt on stdin, the schema as
---output-schema, and no text of rr's own around it (PRO-20606).
+--output-schema, and no text of rr's own around it.
 """
 
 import json
