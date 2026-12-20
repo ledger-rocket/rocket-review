@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from rocket_review.backends import base, codex
+from rocket_review.backends import BACKENDS, base, codex
 from rocket_review.backends.base import ReviewJob
 from rocket_review.cli import main
 from rocket_review.prompts import _REVIEW_EVIDENCE_RULE
@@ -188,25 +188,53 @@ def test_docs_from_a_config_file_are_refused_and_no_docs_clears_them(monkeypatch
     assert json.loads(out)["verbatim"] is True
 
 
-def test_a_backend_from_a_config_file_other_than_codex_is_refused(monkeypatch, capsys, files):
-    config = _user_config('[backends]\ndiff = "claude"\n')
-    monkeypatch.setattr("rocket_review.cli.missing_binary", lambda name: "not installed")
+def _without_backend(files):
     args = _args(files)
     i = args.index("--backend")
     del args[i:i + 2]
+    return args
+
+
+@pytest.mark.parametrize("installed", [set(), {"codex"}, {"codex", "claude", "opencode"}])
+def test_a_backend_from_a_config_file_other_than_codex_is_refused(monkeypatch, capsys, files,
+                                                                   installed):
+    config = _user_config('[backends]\ndiff = "claude"\n')
+    monkeypatch.setattr("rocket_review.cli.missing_binary",
+                        lambda name: None if name in installed else "not installed")
+    monkeypatch.setattr("rocket_review.cli.available", lambda name: name in installed)
     for fingerprint in ([], ["--fingerprint"]):
-        code, _, err = _run(monkeypatch, capsys, args + fingerprint)
+        code, _, err = _run(monkeypatch, capsys, _without_backend(files) + fingerprint)
         assert code == 1, err
-        # Before the binary check, so the user is not sent to install a backend --verbatim refuses.
+        # Before the binary check, and with no stand-in, so the user is not sent to install a
+        # backend --verbatim refuses, and what runs does not depend on what is installed.
         assert "--verbatim runs only the codex backend" in err
         assert "not installed" not in err
         assert str(config) in err
 
 
-@pytest.mark.parametrize("backend", ["claude", "opencode", "api"])
+@pytest.mark.parametrize("installed", [set(), {"codex"}, {"codex", "claude"}])
+def test_the_default_backend_is_refused_unless_it_is_codex(monkeypatch, capsys, files, installed):
+    monkeypatch.setattr("rocket_review.cli.missing_binary",
+                        lambda name: None if name in installed else "not installed")
+    monkeypatch.setattr("rocket_review.cli.available", lambda name: name in installed)
+    code, _, err = _run(monkeypatch, capsys, _without_backend(files) + ["--fingerprint"])
+    assert code == 1, err
+    assert "--verbatim runs only the codex backend" in err
+
+
+def test_a_configured_codex_that_is_missing_is_named(monkeypatch, capsys, files):
+    _user_config('[backends]\ndiff = "codex"\n')
+    monkeypatch.setattr("rocket_review.cli.missing_binary",
+                        lambda name: None if name == "claude" else "not installed")
+    monkeypatch.setattr("rocket_review.cli.available", lambda name: name == "claude")
+    code, _, err = _run(monkeypatch, capsys, _without_backend(files) + ["--fingerprint"])
+    assert code == 1, err
+    assert "backend 'codex' unavailable" in err
+
+
+@pytest.mark.parametrize("backend", sorted(set(BACKENDS) - {"codex"}))
 def test_a_backend_that_wraps_the_instructions_refuses_a_verbatim_job(backend):
-    import importlib
-    module = importlib.import_module(f"rocket_review.backends.{backend}")
+    module = BACKENDS[backend]
     with pytest.raises(base.BackendError, match="--verbatim runs only the codex backend"):
         module.prompt(job())
     assert module.prompt(job(verbatim=False))

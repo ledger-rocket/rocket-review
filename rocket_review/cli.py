@@ -1263,10 +1263,15 @@ def _run():
     backend_origin = ""
     if specs is None:
         backend_origin = where_set(settings, f"backends.{mode}", f"the {mode} backend")
-        default_backend = resolve_default_backend(
-            settings.backends[mode], mode, args.model, settings.effort, origin=backend_origin,
-        )
-        specs = parse_backend_arg(default_backend, args.model)
+        if args.verbatim:
+            # No stand-in: --verbatim runs codex or nothing, so the configured backend stands,
+            # and a missing codex is named with its install hint rather than swapped out.
+            specs = parse_backend_arg(settings.backends[mode], args.model)
+        else:
+            default_backend = resolve_default_backend(
+                settings.backends[mode], mode, args.model, settings.effort, origin=backend_origin,
+            )
+            specs = parse_backend_arg(default_backend, args.model)
 
     # A model pinned on the command line (--backend name:model, or --model) stays as pinned;
     # [models] fills in the rest, exactly as writing the suffix out would have.
