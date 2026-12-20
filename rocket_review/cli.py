@@ -1280,7 +1280,7 @@ def _run():
     if args.verbatim and any(name != "codex" for name, _ in specs):
         # codex alone takes the schema as a constraint and the prompt on stdin; every other
         # backend needs text of rr's around the instructions.
-        print("Error: --verbatim runs only the codex backend." + backend_origin,
+        print("Error: --verbatim runs only the codex backend; pass --backend codex." + backend_origin,
               file=sys.stderr)
         sys.exit(1)
 

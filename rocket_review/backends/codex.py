@@ -48,6 +48,9 @@ def prompt(job: ReviewJob) -> str:
     if job.verbatim:
         if job.instructions is None:
             raise BackendError("a verbatim review has no instructions to send")
+        if job.extra or job.docs_content:
+            raise BackendError("a verbatim review sends the instructions alone, "
+                               "with no extra instructions or standards docs")
         return job.instructions
     return build_agent_prompt(job, _environment(job), enforces_schema=True)
 

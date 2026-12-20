@@ -148,7 +148,10 @@ def test_a_review_sends_the_file_bytes_to_codex_on_stdin(monkeypatch, capsys, tm
     (lambda a: a + ["--pr", "1"], "--verbatim reads no review source"),
     (lambda a: a + ["--staged"], "--verbatim reads no review source"),
     (lambda a: a[:a.index("--backend") + 1] + ["codex,claude"] + a[a.index("--backend") + 2:],
-     "--verbatim runs only the codex backend"),
+     "--verbatim runs only the codex backend; pass --backend codex."),
+    # Before the effort check, which opencode, with no effort flag, would fail first.
+    (lambda a: a[:a.index("--backend") + 1] + ["opencode"] + a[a.index("--backend") + 2:],
+     "--verbatim runs only the codex backend; pass --backend codex."),
     (lambda a: [x for x in a if x != "--no-docs"] + ["--docs", "STANDARDS.md"],
      "--verbatim sends no standards docs"),
     (lambda a: [x for i, x in enumerate(a) if x != "--mode" and a[i - 1] != "--mode"],
@@ -284,3 +287,9 @@ def test_the_fingerprint_moves_with_one_byte_of_the_file(monkeypatch, capsys, fi
     before = _fingerprint(monkeypatch, capsys, _args(files))["fingerprint"]
     files[0].write_bytes(INSTRUCTIONS.replace("review", "reviev").encode())
     assert _fingerprint(monkeypatch, capsys, _args(files))["fingerprint"] != before
+
+
+@pytest.mark.parametrize("field", ["extra", "docs_content"])
+def test_codex_refuses_a_verbatim_job_that_carries_more_than_the_instructions(field):
+    with pytest.raises(base.BackendError, match="sends the instructions alone"):
+        codex.prompt(job(**{field: "more text"}))
