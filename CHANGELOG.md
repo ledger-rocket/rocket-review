@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
 - New `--verbatim`: the `--instructions-file` text is the whole prompt, sent as its bytes
   on codex's stdin with no positional prompt, as a caller that builds its own prompt sends
