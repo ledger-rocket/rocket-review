@@ -226,24 +226,42 @@ NAMED_DOC_RULE = (
 LLMS_DISCOVER = object()
 
 
-def read_doc_with_links(doc_path: Path) -> str:
+def read_doc_with_links(
+    doc_path: Path, *, bodies: dict[Path, tuple[int, str]] | None = None,
+) -> str:
     """Read a doc and follow its relative markdown links to build full project context.
 
     A link is written by whoever wrote the doc, so every one of them goes through
     resolve_doc_path as repository-chosen — including out of a doc the user named, since
     what a doc points at is not what the user vouched for.
     """
+    if bodies is None:
+        bodies = {}
+
+    def section(path: Path, label: str) -> str:
+        # Both named paths and links have passed the path gate. Keep the original
+        # label, but number bodies so even equal basenames have distinct targets.
+        header = f"--- {label} ---"
+        if path in bodies:
+            number, _ = bodies[path]
+            return f"{header}\nSee document {number} above."
+        text = path.read_text(encoding="utf-8")
+        number = len(bodies) + 1
+        bodies[path] = number, text
+        return f"Document {number} {header}\n{text}"
+
+    doc_path = doc_path.resolve()
     if not doc_path.is_file():
         print(f"Error: {doc_path} not found.", file=sys.stderr)
         sys.exit(1)
 
     base_dir = doc_path.parent.resolve()
     try:
-        doc_text = doc_path.read_text(encoding="utf-8")
+        parts = [section(doc_path, doc_path.name)]
     except (OSError, UnicodeDecodeError) as e:
         print(f"Error: could not read {doc_path}: {e}", file=sys.stderr)
         sys.exit(1)
-    parts = [f"--- {doc_path.name} ---\n{doc_text}"]
+    _, doc_text = bodies[doc_path]
 
     links = []
     for raw_link in re.findall(r"\[[^\]]*\]\(([^)]+)\)", doc_text):
@@ -264,7 +282,7 @@ def read_doc_with_links(doc_path: Path) -> str:
         if not linked_path.is_file():
             continue
         try:
-            parts.append(f"--- {link} ---\n{linked_path.read_text(encoding='utf-8')}")
+            parts.append(section(linked_path, link))
         except (OSError, UnicodeDecodeError) as e:
             print(f"Warning: could not read {link}: {e}", file=sys.stderr)
 
@@ -364,6 +382,8 @@ def collect_docs(
             for raw in docs_args
         )
 
+    # A root already included as a link still needs its own direct links expanded.
+    bodies: dict[Path, tuple[int, str]] = {}
     seen: set[Path] = set()
     parts: list[str] = []
     for path in paths:
@@ -371,7 +391,7 @@ def collect_docs(
         if resolved in seen:
             continue
         seen.add(resolved)
-        parts.append(read_doc_with_links(path))
+        parts.append(read_doc_with_links(resolved, bodies=bodies))
     return "\n\n".join(parts) if parts else None
 
 

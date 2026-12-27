@@ -475,3 +475,25 @@ def test_read_doc_blocks_sibling_prefix_escape(tmp_path, capsys):
     out = read_doc_with_links(llms)
     assert "s3cret" not in out  # /proj-secret must not pass as inside /proj
     assert "skipping link" in capsys.readouterr().err
+
+
+def test_collect_docs_emits_each_body_once_but_expands_linked_roots(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "rules").mkdir()
+    (tmp_path / "AGENTS.md").write_text(
+        "[rules](rules/process.md) [again](./rules/process.md#review)"
+    )
+    (tmp_path / "CONTRIBUTING.md").write_text("[also](rules/process.md)")
+    (tmp_path / "rules/process.md").write_text("Review policy [detail](detail.md)")
+    detail = tmp_path / "rules/detail.md"
+    detail.write_text("Keep tests")
+    roots = ["AGENTS.md", "CONTRIBUTING.md", "rules/process.md"]
+
+    out = collect_docs(roots, None)
+    assert out.count("Review policy") == 1
+    assert out.count("Keep tests") == 1
+    assert out.count("See document 2") == 3
+    assert out.index("Review policy") < out.index("[also]") < out.index("Keep tests")
+    assert collect_docs(roots, None) == out
+    detail.write_text("Keep all tests")
+    assert "Keep all tests" in collect_docs(roots, None)
