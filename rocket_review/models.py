@@ -57,6 +57,13 @@ class BackendResult:
     raw_file: str | None = None
 
 
+@dataclass
+class IncompleteReview(BackendResult):
+    """A required check failed, distinct from a backend that could not start."""
+
+    incomplete: bool = True
+
+
 def extract_json(text: str) -> dict | None:
     candidates = []
     fence = re.search(r"```(?:json)?\s*\n(.*?)```", text, re.DOTALL)
@@ -77,6 +84,7 @@ def extract_json(text: str) -> dict | None:
 
 def parse_backend_output(
     text: str, backend: str, model: str | None, *, derive_schema: dict | None = None,
+    require_complete: bool = False,
 ) -> BackendResult:
     """Read one backend's JSON answer.
 
@@ -86,7 +94,7 @@ def parse_backend_output(
     0 for an unknown file and line.
     """
     if derive_schema is not None:
-        return _parse_derived(text, derive_schema, backend, model)
+        return _parse_derived(text, derive_schema, backend, model, require_complete)
     obj = extract_json(text)
     if obj is None or not isinstance(obj.get("findings"), list):
         return BackendResult(backend=backend, model=model, raw=text, parse_error=True)
@@ -176,11 +184,18 @@ def _single_answer(text: str) -> dict | None:
     return obj if isinstance(obj, dict) else None
 
 
-def _parse_derived(text: str, schema: dict, backend: str, model: str | None) -> BackendResult:
+def _parse_derived(
+    text: str, schema: dict, backend: str, model: str | None, require_complete: bool,
+) -> BackendResult:
     def unparsable() -> BackendResult:
         return BackendResult(backend=backend, model=model, raw=text, parse_error=True)
 
     obj = _single_answer(text)
+    if require_complete and (obj is None or obj.get("review_complete") is not True):
+        return IncompleteReview(
+            backend=backend, model=model, raw=text,
+            error="incomplete review: required verification not confirmed",
+        )
     # claude and opencode enforce no schema, so an answer missing what the caller's schema
     # requires, or with a summary that is not text, is no review.
     if (

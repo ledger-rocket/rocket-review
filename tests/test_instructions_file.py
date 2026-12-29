@@ -682,3 +682,30 @@ def test_a_schema_file_that_holds_rrs_own_schema_still_moves_the_fingerprint(
         job(instructions=with_format.read_text(), output_schema=schema.read_text()))
     with_file = _fingerprint(monkeypatch, capsys, with_format, schema, backend="codex")
     assert _fingerprint(monkeypatch, capsys, plain, backend="codex") != with_file
+
+
+@pytest.mark.parametrize("complete", [None, False, "true", True])
+def test_required_completion_precedes_severity(monkeypatch, capsys, files, complete):
+    seen = []
+    answer = {"summary": "Review result", "findings": [], "notes": "Review incomplete"}
+    if complete is not None:
+        answer["review_complete"] = complete
+    if complete is True:
+        answer["notes"] = "Verified the rules, full diff and required inputs."
+    _fake_backends(monkeypatch, json.dumps(answer), seen)
+    monkeypatch.setattr("sys.stdin", io.StringIO("diff --git a/x b/x\n+fixture\n"))
+    code, out, err = _run(monkeypatch, capsys, [*_review_args(*files), "--require-complete"])
+    assert seen, err
+    for job in seen:
+        assert "+fixture" in job.content
+        assert "review_complete" in json.loads(job.output_schema)["required"]
+    doc = json.loads(out)
+    assert doc["summary"]["gate"]["tripped"] is (complete is not True)
+    for result in doc["results"]:
+        assert json.loads(result["raw"]) == answer
+        if complete is True:
+            assert code == 0 and result["verdict"] == "approve"
+        else:
+            assert code != 0 and result["verdict"] is None
+            assert result["incomplete"] is True
+            assert "incomplete" in result["error"]
