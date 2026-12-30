@@ -68,11 +68,49 @@ def extract_json(text: str) -> dict | None:
     for candidate in candidates:
         try:
             obj = json.loads(candidate)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             continue
         if isinstance(obj, dict):
             return obj
-    return None
+    return _last_review_object(text)
+
+
+# An object that can hold a key. `${x:+y}` and `"${a[@]}"` open none, so they cost no decode.
+_OBJECT_START = re.compile(r'\{(?=\s*")')
+_REVIEW_START = re.compile(r'\{\s*"(?:verdict|summary|findings)"\s*:')
+# Characters the failed decodes of one reply may read. Thousands of nested unclosed objects
+# are otherwise read again from each brace.
+_SCAN_LIMIT = 2_000_000
+
+
+def _last_review_object(text: str) -> dict | None:
+    """The last object in the text that holds `verdict` and `findings`, whatever is around it.
+
+    An object inside a decoded one is part of it, never a review of its own. A review that
+    starts after the last whole one and does not decode is cut off or malformed: the whole
+    one before it may be a quoted example, so nothing is returned and the gate fails closed.
+    The same goes for a reply that nests too deep or costs more than _SCAN_LIMIT to read.
+    """
+    decoder = json.JSONDecoder()
+    review = None
+    pos = work = 0
+    while (start := _OBJECT_START.search(text, pos)) is not None:
+        try:
+            obj, pos = decoder.raw_decode(text, start.start())
+        except RecursionError:
+            return None
+        except json.JSONDecodeError as e:
+            # The decode itself, and the line count the exception makes from the text's start.
+            work += e.pos - start.start() + e.pos // 64
+            if work > _SCAN_LIMIT:
+                return None
+            pos = start.end()
+            if _REVIEW_START.match(text, start.start()):
+                review = None
+            continue
+        if "verdict" in obj and "findings" in obj:
+            review = obj
+    return review
 
 
 def parse_backend_output(

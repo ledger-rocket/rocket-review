@@ -7,8 +7,10 @@ same implementation, that every standards doc passes. Outside a checkout there i
 to track and confinement to the working directory is what remains.
 """
 
+import json
 import subprocess
 import sys
+import time
 import types
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -17,6 +19,7 @@ import pytest
 
 from rocket_review import cli, repo
 from rocket_review.backends import api, base
+from rocket_review.models import extract_json, parse_backend_output
 
 ENV_SECRET = "SECRET-env-DEADBEEF"
 GITDIR_SECRET = "SECRET-gitdir-C0FFEE"
@@ -412,3 +415,93 @@ def test_a_tracked_path_beginning_with_a_dash_is_read_as_a_path(tmp_path, monkey
     out = api.extract_referenced_files("see `-dash.md` and `kept.py`")
     assert "DASHED = 1" in out
     assert "KEPT = 1" in out
+
+
+# --- the review object a backend's reply holds -----------------------------------------
+
+
+def review_json(verdict: str = "needs_fixes", title: str = "real") -> str:
+    finding = {"severity": "high", "title": title, "file": "a.sh", "line": 3,
+               "why": "`${x:+y}` is unquoted", "fix": 'use "${a[@]}"'}
+    return json.dumps({"verdict": verdict, "summary": "s", "findings": [finding]})
+
+
+EXAMPLE = '{"verdict": "approve", "summary": "example", "findings": []}'
+
+
+@pytest.mark.parametrize("prose", [
+    "I checked `${x:+y}` first.",
+    'The loop reads "${bound[@]}" and "${a[@]}".',
+    'Both `${lacks[1]:+...}` and "${a[@]}" are safe under `set -u`.',
+])
+def test_a_review_after_prose_with_a_brace_is_read(prose):
+    result = parse_backend_output(f"{prose}\n\n{review_json()}\n", "claude", None)
+    assert not result.parse_error
+    assert result.verdict == "needs_fixes"
+    assert [f.title for f in result.findings] == ["real"]
+
+
+def test_a_review_before_prose_with_a_brace_is_read():
+    result = parse_backend_output(f"{review_json()}\n\nI also ran `${{x:+y}}`.", "claude", None)
+    assert [f.title for f in result.findings] == ["real"]
+
+
+def test_an_earlier_object_without_findings_is_not_the_review():
+    text = f'The config is {{"verdict": "approve"}} here.\n{review_json()}'
+    assert extract_json(text) == json.loads(review_json())
+
+
+def test_the_last_of_several_review_objects_is_the_review():
+    text = f"A clean review looks like {EXAMPLE}, and mine is:\n{review_json()}"
+    assert extract_json(text) == json.loads(review_json())
+
+
+@pytest.mark.parametrize("text", [
+    "I checked `${x:+y}` and found nothing.",
+    'I checked `${x:+y}`: {"verdict": "approve", "summary": "s"}',
+    'I checked `${x:+y}`: {"summary": "s", "findings": []}',
+])
+def test_a_reply_without_a_review_object_is_a_parse_error(text):
+    assert parse_backend_output(text, "claude", None).parse_error
+
+
+@pytest.mark.parametrize("review", [
+    '{"verdict": "maybe", "findings": []}',
+    '{"verdict": "approve", "findings": "none"}',
+    '{"verdict": "needs_fixes", "findings": [{"title": "no severity"}]}',
+])
+def test_an_invalid_review_after_prose_with_a_brace_is_a_parse_error(review):
+    assert parse_backend_output(f"See `${{x:+y}}`.\n{review}", "claude", None).parse_error
+
+
+@pytest.mark.parametrize("cut", [-1, -2, -20])
+def test_a_cut_off_review_is_not_replaced_by_an_earlier_example(cut):
+    # The example approves. Reading it in place of the unfinished review would open the gate.
+    text = f"A clean review looks like {EXAMPLE}, and mine is:\n{review_json()[:cut]}"
+    assert parse_backend_output(text, "claude", None).parse_error
+
+
+def test_a_review_inside_another_object_is_not_the_review():
+    text = f'See `${{x:+y}}`.\n{{"example": {EXAMPLE}}}'
+    assert parse_backend_output(text, "claude", None).parse_error
+
+
+def test_an_object_without_a_verdict_is_still_extracted():
+    body = '{"summary": "s", "findings": []}'
+    assert extract_json(f"Here it is: {body} Done.") == json.loads(body)
+    assert extract_json(f"```json\n{body}\n```") == json.loads(body)
+
+
+@pytest.mark.parametrize("unit", ["{", "${x:+y} ", '{"', '{"a" ', '{"a":', '{"a":\n', '{"a":[',
+                                  '{"verdict":'])
+@pytest.mark.parametrize("count", [5_000, 20_000])
+def test_thousands_of_braces_are_read_in_under_a_second(unit, count):
+    # CPU time, so a busy machine does not fail this.
+    start = time.process_time()
+    parse_backend_output(unit * count + review_json(), "claude", None)
+    assert time.process_time() - start < 1
+
+
+def test_thousands_of_shell_braces_do_not_hide_the_review():
+    text = "${x:+y} " * 20_000 + review_json()
+    assert extract_json(text) == json.loads(review_json())
