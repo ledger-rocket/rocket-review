@@ -187,7 +187,7 @@ def _valid_answer(obj: dict, schema: dict, validate_jq: str | None) -> bool:
 
     try:
         validate(obj, schema, registry=Registry())
-    except (SchemaError, ValidationError, Unresolvable):
+    except (SchemaError, ValidationError, Unresolvable, RecursionError):
         return False
     if validate_jq is None:
         return True
