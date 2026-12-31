@@ -530,7 +530,7 @@ default = "claude"      # optional: covers any mode you leave out above
 
 [models]                # per backend, i.e. what `--backend name:model` pins
 codex = "gpt-5.6-sol"
-claude = "claude-opus-5"
+claude = "claude-opus-5-5"
 ```
 
 Every key mirrors a flag — a config file changes what `rr` does by default, never what
