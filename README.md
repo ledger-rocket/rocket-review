@@ -421,7 +421,7 @@ names no verdict, and rr derives one: `needs_fixes` when a finding is ranked `cr
 `high` or carries a rank rr does not know, else `approve`, never `blocker`. A verdict the
 answer states anyway is ignored. A finding's `body` becomes `why`, and an empty `file` or a
 `line` of 0 is read as unknown. The answer fails the gate as unparsable unless it is one
-JSON object that holds every key the schema's top-level `required` names, a text `summary`
+JSON object that satisfies the caller's full JSON Schema, with a text `summary`
 if any, and a `findings` array. The object is the whole answer, or the one fenced block in
 it with no brace or fence outside that block, so an example or a second copy beside it fails
 too. Each finding needs a text `severity` (rr ranks
@@ -433,6 +433,14 @@ runs, when its `required` is not a list of key names or it does not define
 codex and `api` enforce the schema in OpenAI's strict
 mode, which needs `additionalProperties: false` and every property in `required` on each
 object.
+
+For checks beyond the schema, pass `--validate-file check.jq` with `--schema-file`.
+Supply the same trusted jq predicate that CI uses, without shell assignments or quotes around the program.
+rr runs jq on each parsed answer before it derives a verdict.
+Only a successful exit with a single boolean `true` passes.
+A missing jq executable, a timeout after 10 seconds, or a rejected answer gives a parse error.
+The fingerprint includes the predicate text.
+Without this option, rr only applies the schema and its own field checks.
 
 The instructions file replaces the rubric's request to check `--docs` standards too: rr
 still attaches the docs, and the file must ask for them itself.

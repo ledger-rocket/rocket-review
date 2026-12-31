@@ -152,6 +152,7 @@ def prompt_digest(
     exec_commands: tuple[str, ...],
     instructions: str | None = None,
     output_schema: str | None = None,
+    validate_jq: str | None = None,
     verbatim: bool = False,
 ) -> str:
     """sha256 over the prompt each selected backend would send, for every source shape.
@@ -183,6 +184,8 @@ def prompt_digest(
             h.update(json.dumps(REVIEW_SCHEMA, sort_keys=True).encode("utf-8"))
         else:
             h.update(b"schema-file\0" + output_schema.encode("utf-8"))
+    if validate_jq is not None:
+        h.update(b"\0validate-file\0" + validate_jq.encode("utf-8"))
     return h.hexdigest()
 
 
@@ -239,6 +242,7 @@ def describe(
     exec_commands: tuple[str, ...],
     instructions: str | None = None,
     output_schema: str | None = None,
+    validate_jq: str | None = None,
     verbatim: bool = False,
 ) -> dict[str, Any]:
     """The fingerprint document `rr --fingerprint` prints.
@@ -284,7 +288,7 @@ def describe(
             mode, specs, docs_content=docs_content, extra=extra,
             json_output=settings.json, codex_sandbox=settings.codex_sandbox,
             exec_commands=exec_commands, instructions=instructions,
-            output_schema=output_schema, verbatim=verbatim,
+            output_schema=output_schema, validate_jq=validate_jq, verbatim=verbatim,
         ),
     }
     doc["fingerprint"] = digest(material(doc))
