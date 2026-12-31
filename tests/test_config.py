@@ -311,7 +311,7 @@ default = "opencode"
 
 [models]
 codex = "gpt-5.6-sol"
-claude = "claude-opus-5-5"
+claude = "claude-opus-5-6"
 """)
     assert loaded(path) == {
         "timeout": 1800,
@@ -321,7 +321,7 @@ claude = "claude-opus-5-5"
         "full": True,
         "docs": [],
         "backends": {"plan": "codex", "code": "claude", "diff": "claude", "default": "opencode"},
-        "models": {"codex": "gpt-5.6-sol", "claude": "claude-opus-5-5"},
+        "models": {"codex": "gpt-5.6-sol", "claude": "claude-opus-5-6"},
     }
 
 
@@ -657,10 +657,10 @@ def test_the_config_is_read_from_a_subdirectory_of_the_repo(monkeypatch, tmp_pat
 
 
 def test_models_table_pins_the_backends_model(monkeypatch, tmp_path):
-    monkeypatch.chdir(make_repo(tmp_path, "[models]\nclaude = 'claude-opus-5-5'\n"))
+    monkeypatch.chdir(make_repo(tmp_path, "[models]\nclaude = 'claude-opus-5-6'\n"))
     jobs = fake_backends(monkeypatch)
     assert run_main(monkeypatch, ["--diff"]) == 0
-    assert jobs["claude"].model == "claude-opus-5-5"
+    assert jobs["claude"].model == "claude-opus-5-6"
 
 
 def test_models_table_fills_only_the_unpinned_backends(monkeypatch, tmp_path):

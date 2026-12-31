@@ -479,7 +479,7 @@ DEFAULT_CONFIG_MODELS = """
 # choice back to the CLI.
 [models]
 codex = "gpt-6-astra"
-claude = "claude-opus-5-5"
+claude = "claude-opus-5-6"
 """
 
 

@@ -113,7 +113,7 @@ def test_init_writes_a_file_the_loader_accepts(capsys):
     )
     assert settings.effort == "medium"
     assert settings.backends == DEFAULT_BACKEND_BY_MODE
-    assert settings.models == {"codex": "gpt-6-astra", "claude": "claude-opus-5-5"}
+    assert settings.models == {"codex": "gpt-6-astra", "claude": "claude-opus-5-6"}
     assert settings.sources["effort"] == str(path)
 
 
