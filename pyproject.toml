@@ -25,9 +25,7 @@ classifiers = [
     "Programming Language :: Python :: 3.14",
     "Topic :: Software Development :: Quality Assurance",
 ]
-# Base install stays light: the CLI backends (codex/claude/opencode) shell out to
-# their own tools. Only the `api` backend needs the OpenAI SDK — see the [api] extra.
-dependencies = []
+dependencies = ["jsonschema>=4.18", "referencing>=0.28.4"]
 
 [project.urls]
 Repository = "https://github.com/ledger-rocket/rocket-review"
@@ -39,9 +37,6 @@ rr = "rocket_review.cli:main"
 [project.optional-dependencies]
 api = ["openai>=1.68"]
 # dev pulls in [api] so the api backend's tests run; single source for the openai pin.
-# jsonschema and pyyaml are for evals/ only — the runtime parser is intentionally lenient
-# and validates nothing strictly, and no runtime path reads YAML, so neither may become an
-# install-time dependency.
 # The three linters are pinned to the exact versions the workflows run, because their
 # version decides what passes: a newer ruff enforces rules the gate does not, and an
 # unpinned one already failed a release (publish.yml lints too, and v0.1.0 died on rules
@@ -49,7 +44,7 @@ api = ["openai>=1.68"]
 # predicting the gate. pytest and the parsers only need a floor — they gate nothing.
 dev = [
     "pytest>=8", "ruff==0.14.0", "mypy==1.18.2", "yamllint==1.37.1",
-    "jsonschema>=4", "pyyaml>=6", "rocket-review[api]",
+    "types-jsonschema", "pyyaml>=6", "rocket-review[api]",
 ]
 
 # Pin what ships. Flat-layout auto-discovery treats every top-level directory as a
