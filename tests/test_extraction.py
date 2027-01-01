@@ -446,13 +446,36 @@ def test_a_review_before_prose_with_a_brace_is_read():
     assert [f.title for f in result.findings] == ["real"]
 
 
-def test_an_earlier_object_without_findings_is_not_the_review():
-    text = f'The config is {{"verdict": "approve"}} here.\n{review_json()}'
+def test_an_earlier_object_without_a_verdict_is_not_the_review():
+    text = f'The config is {{"findings": []}} here.\n{review_json()}'
     assert extract_json(text) == json.loads(review_json())
 
 
-def test_the_last_of_several_review_objects_is_the_review():
-    text = f"A clean review looks like {EXAMPLE}, and mine is:\n{review_json()}"
+CRITICAL = review_json().replace('"high"', '"critical"')
+
+
+@pytest.mark.parametrize("text", [
+    pytest.param(f"{CRITICAL}\n\na clean reply would be: {EXAMPLE}.", id="critical-then-example"),
+    pytest.param(f"{review_json('blocker')}\n{EXAMPLE}", id="blocker-then-example"),
+    pytest.param(f'{EXAMPLE}\n{{"verdict": "blocker", "summary": "s"}}',
+                 id="example-then-blocker-without-findings"),
+    pytest.param(f"A clean review looks like {EXAMPLE}, and mine is:\n{review_json()}",
+                 id="example-then-review"),
+    pytest.param(f"{CRITICAL.replace('needs_fixes', 'approve')}\n{EXAMPLE}",
+                 id="same-verdict-other-findings"),
+    pytest.param(f"{review_json('blocker')[:-1]}\n{EXAMPLE}", id="cut-off-blocker-then-example"),
+    pytest.param(f'{{"review": {review_json("blocker")}}}\n{EXAMPLE}',
+                 id="wrapped-blocker-then-example"),
+    pytest.param(f"```json\n{EXAMPLE}\n```\n{review_json('blocker')}",
+                 id="fenced-example-then-blocker"),
+])
+def test_objects_that_state_different_reviews_are_a_parse_error(text):
+    # Taking any one of them could approve a change that the real review blocks.
+    assert parse_backend_output(text, "claude", None).parse_error
+
+
+def test_a_review_given_twice_is_read():
+    text = f"{review_json()}\n\nAgain:\n{review_json()}"
     assert extract_json(text) == json.loads(review_json())
 
 

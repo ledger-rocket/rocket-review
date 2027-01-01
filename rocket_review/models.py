@@ -58,6 +58,10 @@ class BackendResult:
 
 
 def extract_json(text: str) -> dict | None:
+    stated = _verdict_objects(text)
+    if stated and any(obj != stated[0] for obj in stated):
+        # One of them may be a quoted example that approves, and nothing says which.
+        return None
     candidates = []
     fence = re.search(r"```(?:json)?\s*\n(.*?)```", text, re.DOTALL)
     if fence:
@@ -72,7 +76,7 @@ def extract_json(text: str) -> dict | None:
             continue
         if isinstance(obj, dict):
             return obj
-    return _last_review_object(text)
+    return stated[0] if stated and "findings" in stated[0] else None
 
 
 # An object that can hold a key. `${x:+y}` and `"${a[@]}"` open none, so they cost no decode.
@@ -83,16 +87,14 @@ _REVIEW_START = re.compile(r'\{\s*"(?:verdict|summary|findings)"\s*:')
 _SCAN_LIMIT = 2_000_000
 
 
-def _last_review_object(text: str) -> dict | None:
-    """The last object in the text that holds `verdict` and `findings`, whatever is around it.
+def _verdict_objects(text: str) -> list[dict] | None:
+    """Every object in the text that holds a `verdict`, whatever is around it.
 
-    An object inside a decoded one is part of it, never a review of its own. A review that
-    starts after the last whole one and does not decode is cut off or malformed: the whole
-    one before it may be a quoted example, so nothing is returned and the gate fails closed.
-    The same goes for a reply that nests too deep or costs more than _SCAN_LIMIT to read.
+    None when one of them cannot be read: a review that is cut off or malformed, a `verdict`
+    inside another object, or a reply that nests too deep or costs more than _SCAN_LIMIT.
     """
     decoder = json.JSONDecoder()
-    review = None
+    stated = []
     pos = work = 0
     while (start := _OBJECT_START.search(text, pos)) is not None:
         try:
@@ -102,15 +104,15 @@ def _last_review_object(text: str) -> dict | None:
         except json.JSONDecodeError as e:
             # The decode itself, and the line count the exception makes from the text's start.
             work += e.pos - start.start() + e.pos // 64
-            if work > _SCAN_LIMIT:
+            if work > _SCAN_LIMIT or _REVIEW_START.match(text, start.start()):
                 return None
             pos = start.end()
-            if _REVIEW_START.match(text, start.start()):
-                review = None
             continue
-        if "verdict" in obj and "findings" in obj:
-            review = obj
-    return review
+        if "verdict" in obj:
+            stated.append(obj)
+        elif '"verdict"' in text[start.start():pos]:
+            return None
+    return stated
 
 
 def parse_backend_output(
