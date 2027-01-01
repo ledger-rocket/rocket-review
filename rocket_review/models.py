@@ -59,6 +59,10 @@ class BackendResult:
 
 
 def extract_json(text: str) -> dict | None:
+    stated = _verdict_objects(text)
+    if stated and any(obj != stated[0] for obj in stated):
+        # One of them may be a quoted example that approves, and nothing says which.
+        return None
     candidates = []
     fence = re.search(r"```(?:json)?\s*\n(.*?)```", text, re.DOTALL)
     if fence:
@@ -69,11 +73,47 @@ def extract_json(text: str) -> dict | None:
     for candidate in candidates:
         try:
             obj = json.loads(candidate)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             continue
         if isinstance(obj, dict):
             return obj
-    return None
+    return stated[0] if stated and "findings" in stated[0] else None
+
+
+# An object that can hold a key. `${x:+y}` and `"${a[@]}"` open none, so they cost no decode.
+_OBJECT_START = re.compile(r'\{(?=\s*")')
+_REVIEW_START = re.compile(r'\{\s*"(?:verdict|summary|findings)"\s*:')
+# Characters the failed decodes of one reply may read. Thousands of nested unclosed objects
+# are otherwise read again from each brace.
+_SCAN_LIMIT = 2_000_000
+
+
+def _verdict_objects(text: str) -> list[dict] | None:
+    """Every object in the text that holds a `verdict`, whatever is around it.
+
+    None when one of them cannot be read: a review that is cut off or malformed, a `verdict`
+    inside another object, or a reply that nests too deep or costs more than _SCAN_LIMIT.
+    """
+    decoder = json.JSONDecoder()
+    stated = []
+    pos = work = 0
+    while (start := _OBJECT_START.search(text, pos)) is not None:
+        try:
+            obj, pos = decoder.raw_decode(text, start.start())
+        except RecursionError:
+            return None
+        except json.JSONDecodeError as e:
+            # The decode itself, and the line count the exception makes from the text's start.
+            work += e.pos - start.start() + e.pos // 64
+            if work > _SCAN_LIMIT or _REVIEW_START.match(text, start.start()):
+                return None
+            pos = start.end()
+            continue
+        if "verdict" in obj:
+            stated.append(obj)
+        elif '"verdict"' in text[start.start():pos]:
+            return None
+    return stated
 
 
 def parse_backend_output(
