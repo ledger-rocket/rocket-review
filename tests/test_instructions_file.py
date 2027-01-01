@@ -218,6 +218,9 @@ def test_the_openai_request_carries_the_schema_file(monkeypatch):
 ])
 def test_a_ci_reply_parses_with_the_derived_verdict(severities, verdict):
     result = parse_backend_output(ci_reply(*severities), "codex", "m", derive_schema=DERIVE)
+    if "severe" in severities:
+        assert result.parse_error  # The CI enum excludes this rank.
+        result = parse_backend_output(ci_reply(*severities), "codex", "m", derive_schema={})
     assert not result.parse_error
     assert result.verdict == verdict
     assert result.summary == "the change"
@@ -236,6 +239,8 @@ def test_a_stated_verdict_is_ignored_when_the_verdict_is_derived():
     reply = json.loads(ci_reply("low"))
     reply["verdict"] = "blocker"
     result = parse_backend_output(json.dumps(reply), "codex", "m", derive_schema=DERIVE)
+    assert result.parse_error  # The closed schema excludes a verdict.
+    result = parse_backend_output(json.dumps(reply), "codex", "m", derive_schema={})
     assert result.verdict == "approve"
 
 
@@ -682,6 +687,43 @@ def test_a_schema_file_that_holds_rrs_own_schema_still_moves_the_fingerprint(
         job(instructions=with_format.read_text(), output_schema=schema.read_text()))
     with_file = _fingerprint(monkeypatch, capsys, with_format, schema, backend="codex")
     assert _fingerprint(monkeypatch, capsys, plain, backend="codex") != with_file
+
+
+@pytest.mark.parametrize("backend", ["claude", "codex", "api", "opencode"])
+def test_incomplete_finding_cannot_approve(backend):
+    answer = json.loads(ci_reply())
+    answer["findings"] = [{"severity": "low", "title": "t"}]
+    raw = json.dumps(answer)
+    result = parse_backend_output(raw, backend, "m", derive_schema=DERIVE)
+    assert result.parse_error and result.raw == raw
+
+
+def test_caller_predicate_checks_schema_valid_answers():
+    blank = '{"summary":"","notes":"","findings":[]}'
+    assert not parse_backend_output(blank, "claude", "m", derive_schema=DERIVE).parse_error
+    predicate = r'(.summary | test("\\S")) and (.notes | test("\\S"))'
+    for raw, verdict in [(blank, None), (ci_reply(), "approve"), (ci_reply("high"), "needs_fixes")]:
+        result = parse_backend_output(raw, "claude", "m", derive_schema=DERIVE,
+                                      validate_jq=predicate)
+        assert result.parse_error == (verdict is None)
+        assert result.verdict == verdict
+
+
+def test_validation_file_gates_each_backend_and_changes_fingerprint(monkeypatch, capsys, files):
+    path = files[0].with_name("check.jq")
+    args = [*_review_args(*files), "--validate-file", str(path)]
+    _fake_backends(monkeypatch, ci_reply(), [])
+    hashes = []
+    for predicate in ["true", "false"]:
+        path.write_text(predicate)
+        code, out, err = _run(monkeypatch, capsys, ["--fingerprint", "--mode", "diff", *args])
+        assert code == 0, err
+        hashes.append(json.loads(out)["fingerprint"])
+    assert hashes[0] != hashes[1]
+    monkeypatch.setattr("sys.stdin", io.StringIO("diff --git a/x b/x\n"))
+    code, out, err = _run(monkeypatch, capsys, args)
+    assert code != 0, err
+    assert [r["parse_error"] for r in json.loads(out)["results"]] == [True, True]
 
 
 @pytest.mark.parametrize("complete", [None, False, "true", True])

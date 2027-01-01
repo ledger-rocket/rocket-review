@@ -1,5 +1,6 @@
 import json
 import re
+import subprocess
 from dataclasses import asdict, dataclass, field
 
 SEVERITIES = ["critical", "high", "medium", "low"]
@@ -84,6 +85,7 @@ def extract_json(text: str) -> dict | None:
 
 def parse_backend_output(
     text: str, backend: str, model: str | None, *, derive_schema: dict | None = None,
+    validate_jq: str | None = None,
     require_complete: bool = False,
 ) -> BackendResult:
     """Read one backend's JSON answer.
@@ -94,7 +96,8 @@ def parse_backend_output(
     0 for an unknown file and line.
     """
     if derive_schema is not None:
-        return _parse_derived(text, derive_schema, backend, model, require_complete)
+        return _parse_derived(
+            text, derive_schema, backend, model, validate_jq, require_complete)
     obj = extract_json(text)
     if obj is None or not isinstance(obj.get("findings"), list):
         return BackendResult(backend=backend, model=model, raw=text, parse_error=True)
@@ -184,8 +187,32 @@ def _single_answer(text: str) -> dict | None:
     return obj if isinstance(obj, dict) else None
 
 
+def _valid_answer(obj: dict, schema: dict, validate_jq: str | None) -> bool:
+    # Load the validator only for schema reviews. An empty registry permits local
+    # references without fetching anything from a URL in a caller's schema.
+    from jsonschema import SchemaError, ValidationError, validate
+    from referencing import Registry
+    from referencing.exceptions import Unresolvable
+
+    try:
+        validate(obj, schema, registry=Registry())
+    except (SchemaError, ValidationError, Unresolvable, RecursionError):
+        return False
+    if validate_jq is None:
+        return True
+    try:
+        check = subprocess.run(
+            ["jq", "-c", validate_jq], input=json.dumps(obj).encode(),
+            stdout=subprocess.PIPE, timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return False
+    return check.returncode == 0 and check.stdout.strip() == b"true"
+
+
 def _parse_derived(
-    text: str, schema: dict, backend: str, model: str | None, require_complete: bool,
+    text: str, schema: dict, backend: str, model: str | None, validate_jq: str | None,
+    require_complete: bool,
 ) -> BackendResult:
     def unparsable() -> BackendResult:
         return BackendResult(backend=backend, model=model, raw=text, parse_error=True)
@@ -201,7 +228,7 @@ def _parse_derived(
     if (
         obj is None
         or not isinstance(obj.get("findings"), list)
-        or any(k not in obj for k in schema.get("required", []))
+        or not _valid_answer(obj, schema, validate_jq)
         or ("summary" in obj and not isinstance(obj["summary"], str))
     ):
         return unparsable()

@@ -1020,6 +1020,11 @@ def _run():
              "unknown-rank finding, else approve. Needs --json and --instructions-file.",
     )
     parser.add_argument(
+        "--validate-file", metavar="PATH",
+        help="With --schema-file, require this trusted jq predicate to return true for "
+             "each answer before deriving its verdict.",
+    )
+    parser.add_argument(
         "--require-complete", action="store_true",
         help="Require explicit completion before deriving a verdict from --schema-file.",
     )
@@ -1187,6 +1192,8 @@ def _run():
               "to it.", file=sys.stderr)
         sys.exit(1)
     instructions = read_instructions(args.instructions_file)
+    if args.validate_file is not None and not args.schema_file:
+        parser.error("--validate-file requires --schema-file")
     output_schema = read_schema(args.schema_file)
     if args.require_complete:
         schema = json.loads(output_schema) if output_schema else {}
@@ -1201,6 +1208,8 @@ def _run():
         }
         schema.setdefault("required", []).append("review_complete")
         output_schema = json.dumps(schema)
+    validate_jq = (_read_named("--validate-file", args.validate_file)
+                   if args.validate_file is not None else None)
 
     if args.repo and not args.pr:
         print("Error: --repo only applies with --pr.", file=sys.stderr)
@@ -1355,6 +1364,7 @@ def _run():
             mode=mode, source=source, specs=specs, settings=settings, docs_content=docs,
             extra=args.prompt, foreign_repo=bool(args.repo), exec_commands=exec_commands,
             instructions=instructions, output_schema=output_schema, verbatim=args.verbatim,
+            validate_jq=validate_jq,
         )
         print(json.dumps(doc, indent=2))
         sys.exit(0)
@@ -1483,6 +1493,7 @@ def _run():
             results.append(parse_backend_output(
                 raw, name, model,
                 require_complete=args.require_complete,
+                validate_jq=validate_jq,
                 derive_schema=None if output_schema is None else json.loads(output_schema),
             ))
         else:
