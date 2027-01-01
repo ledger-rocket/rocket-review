@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.1
+
+- `--docs` includes each resolved standards file once per review. Repeated links
+  point to the first copy. A linked file also named on the command line still
+  contributes its own direct links. The new document format changes review
+  fingerprints when standards are included.
+
 ## 0.9.0
 
 - New `--verbatim`: the `--instructions-file` text is the whole prompt, sent as its bytes
