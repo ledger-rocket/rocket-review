@@ -1025,6 +1025,10 @@ def _run():
              "each answer before deriving its verdict.",
     )
     parser.add_argument(
+        "--require-complete", action="store_true",
+        help="Require explicit completion before deriving a verdict from --schema-file.",
+    )
+    parser.add_argument(
         "--verbatim", action="store_true",
         help="Send the --instructions-file text as the whole prompt, on codex's stdin, with "
              "nothing of rr's around it: no rubric, no --prompt, no sandbox statement, no "
@@ -1191,6 +1195,19 @@ def _run():
     if args.validate_file is not None and not args.schema_file:
         parser.error("--validate-file requires --schema-file")
     output_schema = read_schema(args.schema_file)
+    if args.require_complete:
+        schema = json.loads(output_schema) if output_schema else {}
+        if not isinstance(schema.get("properties"), dict) or "review_complete" in schema["properties"]:
+            sys.exit("Error: --require-complete needs a --schema-file with top-level properties "
+                     "and reserves review_complete")
+        # Extend before fingerprinting so receipts for a findings-only review cannot match.
+        schema["properties"]["review_complete"] = {
+            "type": "boolean",
+            "description": "True only after verifying all required inputs and reviewing the "
+                           "entire assigned change. If blocked, return false and explain why.",
+        }
+        schema.setdefault("required", []).append("review_complete")
+        output_schema = json.dumps(schema)
     validate_jq = (_read_named("--validate-file", args.validate_file)
                    if args.validate_file is not None else None)
 
@@ -1475,6 +1492,7 @@ def _run():
         elif settings.json:
             results.append(parse_backend_output(
                 raw, name, model,
+                require_complete=args.require_complete,
                 validate_jq=validate_jq,
                 derive_schema=None if output_schema is None else json.loads(output_schema),
             ))

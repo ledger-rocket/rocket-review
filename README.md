@@ -450,6 +450,15 @@ shape, and rr adds its description of that shape after the instructions.
 
 Both files are read as written, line endings included, and must not resolve into `.git`.
 
+### Require a completed review
+
+With `--require-complete`, rr adds a required boolean `review_complete` to the top-level
+properties of `--schema-file` before fingerprinting. Reserve that name for rr. The caller's
+instructions must identify the required inputs. Only an explicit JSON `true` allows rr to
+derive a verdict from findings. A missing or negative confirmation returns no verdict,
+sets `incomplete: true` and an error on the result, and blocks the gate. The raw answer is
+retained. This is the reviewer's attestation. The caller must supply the required inputs.
+
 ### The instructions file as the whole prompt (`--verbatim`)
 
 ```bash
